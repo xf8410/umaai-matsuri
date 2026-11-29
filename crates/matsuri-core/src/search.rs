@@ -896,8 +896,7 @@ mod tests {
         let mut cfg = MatsuriConfig::default();
         cfg.search.search_n = 4;
         cfg.search.darc.enabled = true;
-        let trainer = MatsuriSearchTrainer::new(cfg, SearchConfig::default())
-            .expect("搜索训练员");
+        let trainer = MatsuriSearchTrainer::new(cfg, SearchConfig::default()).expect("搜索训练员");
         let search = trainer.search.config();
         assert!(search.record_ordered_rollouts, "D-ARC 需要配对原始分");
         assert_eq!(search.radical_factor_max, 0.0, "radical 必须锁 0");
