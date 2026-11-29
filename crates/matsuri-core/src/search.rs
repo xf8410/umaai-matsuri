@@ -389,35 +389,20 @@ impl MatsuriSearchTrainer {
         if candidates == 0 || ordered.per_candidate.len() != candidates {
             return engine_pick;
         }
-        // 只保留「全部候选都成功」的 rollout 序号：不完整行不能参与配对比较
-        let depth = ordered
-            .per_candidate
-            .iter()
-            .map(Vec::len)
-            .min()
-            .unwrap_or(0);
-        let mut rows: Vec<Vec<f64>> = vec![Vec::with_capacity(depth); candidates];
-        for seed_index in 0..depth {
-            let mut seed_scores = Vec::with_capacity(candidates);
-            let mut complete = true;
-            for per in &ordered.per_candidate {
-                match per.get(seed_index).copied().flatten() {
-                    Some(score) if score.is_finite() => seed_scores.push(score),
-                    _ => {
-                        complete = false;
-                        break;
-                    }
-                }
-            }
-            if complete {
-                for (row, score) in rows.iter_mut().zip(seed_scores) {
-                    row.push(score);
-                }
-            }
-        }
-        if rows.first().is_none_or(Vec::is_empty) {
+        // 任一行短槽 / 失败槽 / 非有限分 → 本次不重排：不能用「仅成功的子集」冒充原分布
+        // （失败若与动作相关，筛掉失败行会把高风险动作的分布系统性抬高）
+        let per = &ordered.per_candidate;
+        let depth = per[0].len();
+        if depth == 0 || per.iter().any(|row| row.len() != depth) {
             return engine_pick;
         }
+        let rows: Option<Vec<Vec<f64>>> = per
+            .iter()
+            .map(|row| row.iter().map(|&slot| slot.filter(|v| v.is_finite())).collect())
+            .collect();
+        let Some(rows) = rows else {
+            return engine_pick;
+        };
         // 本回合基线：各候选等样本，故为「各候选样本均值」的平均
         let current_baseline = rows
             .iter()
@@ -438,7 +423,7 @@ impl MatsuriSearchTrainer {
                 if pick.index != engine_pick {
                     diag!(
                         "【D-ARC】T{} 均值首选 #{} → 分布首选 #{} \
-                         λ={:.2} P50 {}→{:.0} UCVaR={:.0} J={:.0}",
+                         λ={:.2} 引擎首选均值={} 中选P50={:.0} UCVaR={:.0} J={:.0}",
                         game.turn(),
                         engine_pick,
                         pick.index,

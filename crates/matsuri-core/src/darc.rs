@@ -5,27 +5,27 @@
 //! 不碰 rollout 策略，因此可以在同一批搜索输出上做严格的 A/B。
 //!
 //! ```text
-//! 配对样本 → Stats{mean, median, ucv(α)} → λ(z_t) 门控 → 护栏过滤 → 目标 J
-//! J = (1−λ)·mean + λ·UCVaR_α − μ·max(0, best_median − median − δ)
+//! 配对样本 → Stats{mean, median, ucv(α)} → λ(z_t) 门控 → 目标 J（λ=0 走引擎首选）
+//! J = (1−λ)·mean + λ·UCVaR_α − μ·max(0, best_median − median − δ)   (λ > 0)
 //! ```
 //!
 //! 三条口径纪律（改动前先读）：
 //!
-//! 1. **`λ = 0` 必须逐位等于 `mean` 排序**：此时目标函数直接返回 `mean`，护栏项不参与，
+//! 1. **`λ = 0` 必须等于 `mean` 排序**：此时目标函数直接返回引擎首选，罚项不参与，
 //!    否则「关掉风险预算 = 基线」这条等价性不成立，A/B 无法归因。
 //! 2. **`UCVaR_α` 是最高 `α` 概率质量上的条件均值**（按质量加权，边界样本按比例取），
 //!    不是「取分位数以上的样本直接平均」——样本少时后者会被单个极值主导。
-//! 3. **护栏是硬过滤 + 软罚两段**：`λ > 0` 时先剔除 `median < best_median − δ` 的候选
-//!    （硬约束），再对剩余候选算软罚。只靠加大 `μ` 不能保证不越过 `δ`。
+//! 3. **中位数差只产生软罚，不淘汰候选**：`μ·max(0, best_median − median − δ)` 就是公式的整项；
+//!    是否容忍越界由 `μ` 与上尾收益的相对大小决定，排序器不做额外硬过滤。
 //! 4. **目标函数严格按分段定义**（评审 #2 的公式）：
 //!    ```text
 //!    J = E[Z],                                              λ(s_t) = 0
 //!    J = (1−λ)E[Z] + λ·UCVaR_α − μ·max(0, Q*0.5 − Q0.5 − δ),  λ(s_t) > 0
 //!    ```
-//!    `λ = 0` 时罚项与护栏都不存在，直接早返回引擎均值 argmax（不做分布比较），
+//!    `λ = 0` 时罚项不存在，直接早返回引擎均值 argmax（不做分布比较），
 //!    否则「偏态动作均值更高、中位数略低」会被罚项改写选择，等价性失效。
-//!    为使 `λ > 0` 这条判断可用，`lambda()` 把数值上低到无意义的风险预算（< `LAMBDA_ZERO_EPS`）
-//!    归零——sigmoid 深负尾部会给出 `1e-66` 量级的 λ，按 `λ > 0` 打开硬护栏会造成不可解释翻盘。
+//!    判据是精确的 `λ == 0`（门控关闭 / `lambda_max = 0` / 无 `z` 时直接返回 0.0）；
+//!    sigmoid 深负尾部给出的 `1e-66` 量级仍是 `λ > 0`，进入第二支，由罚项自身收敛，不另设死区。
 
 use serde::Deserialize;
 
@@ -72,7 +72,7 @@ impl Default for DarcConfig {
 impl DarcConfig {
     /// 校验参数域；非法即报错（不静默降级，避免线上用错档还不知道）
     pub fn validate(&self) -> Result<(), String> {
-        if self.alpha <= 0.0 || self.alpha > 1.0 {
+        if !self.alpha.is_finite() || self.alpha <= 0.0 || self.alpha > 1.0 {
             return Err(format!("darc.alpha 必须落在 (0,1]，实际 {}", self.alpha));
         }
         if !(0.0..=1.0).contains(&self.lambda_max) {
@@ -115,18 +115,9 @@ impl DarcConfig {
         let x = self.k * (z - self.z0);
         let e = (-x.abs()).exp();
         let sigmoid = if x >= 0.0 { 1.0 / (1.0 + e) } else { e / (1.0 + e) };
-        let budget = (self.lambda_max * sigmoid).clamp(0.0, 1.0);
-        // 低于数值零阈值 → 精确返回 0，保证下游 `λ = 0` 分支（纯均值）成立
-        if budget < LAMBDA_ZERO_EPS { 0.0 } else { budget }
+        self.lambda_max * sigmoid
     }
 }
-
-/// 风险预算的「数值零」阈值
-///
-/// 分段目标函数的判据是 `λ(s_t) = 0` 还是 `λ(s_t) > 0`。`sigmoid` 在深负尾部给出
-/// `1e-66` 量级的正数，数值上等价于 0 却会打开硬护栏（把高均值动作整条剔掉）；
-/// 所以 `lambda()` 把低于本阈值的预算直接归零，使下游的 `λ > 0` 判断与公式语义一致。
-pub const LAMBDA_ZERO_EPS: f64 = 1e-9;
 
 /// 安全门控 `g_safe` 的输入（三项任一为真 → 风险预算归零）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -191,14 +182,21 @@ pub fn quantile(sorted: &[f64], p: f64) -> f64 {
     let lower = h.floor() as usize;
     let upper = (lower + 1).min(sorted.len() - 1);
     let frac = h - lower as f64;
-    sorted[lower] + (sorted[upper] - sorted[lower]) * frac
+    if frac == 0.0 {
+        sorted[lower]
+    } else if frac == 0.5 {
+        sorted[lower].midpoint(sorted[upper])
+    } else if sorted[lower].is_sign_negative() != sorted[upper].is_sign_negative() {
+        (1.0 - frac) * sorted[lower] + frac * sorted[upper]
+    } else {
+        sorted[lower] + (sorted[upper] - sorted[lower]) * frac
+    }
 }
 
 /// 上尾条件均值：从最高分开始按质量 `1/n` 累加到 `α`，边界样本按剩余质量比例计入
 ///
 /// `sorted` 必须已升序且非空；`alpha ∈ (0,1]`。这是「最高 `α` 概率质量」的实现，
-/// 样本数为 `n` 时最多覆盖 `ceil(α·n)` 个样本，`α·n < 1` 时退化为最大值与次高值的
-/// 质量加权——比「取分位点以上的样本直接平均」更不容易被单个极值带走。
+/// 理论上覆盖最高的 `ceil(α·n)` 个样本；`α·n <= 1` 时结果就是最大值。
 #[must_use]
 pub fn upper_tail_mean(sorted: &[f64], alpha: f64) -> f64 {
     if sorted.is_empty() {
@@ -206,6 +204,9 @@ pub fn upper_tail_mean(sorted: &[f64], alpha: f64) -> f64 {
     }
     let n = sorted.len();
     let w = 1.0 / n as f64;
+    if alpha > 0.0 && alpha <= w {
+        return sorted[n - 1];
+    }
     let mut left = alpha.clamp(0.0, 1.0);
     let mut acc = 0.0;
     let mut mass = 0.0;
@@ -230,7 +231,7 @@ pub fn stats(scores: &[f64], alpha: f64) -> Option<Stats> {
     let mut sorted = scores.to_vec();
     sorted.sort_by(f64::total_cmp);
     let n = sorted.len();
-    let mean = sorted.iter().sum::<f64>() / n as f64;
+    let mean = scores.iter().sum::<f64>() / n as f64;
     let median = quantile(&sorted, 0.5);
     let ucv = upper_tail_mean(&sorted, alpha);
     if !mean.is_finite() || !median.is_finite() || !ucv.is_finite() {
@@ -245,8 +246,10 @@ pub fn stats(scores: &[f64], alpha: f64) -> Option<Stats> {
 /// - `engine_pick` = 引擎均值排序的选择，只在目标值并列时用于打破平局；
 /// - 返回 `None` = 样本不可用（空 / 不等长 / 含非有限值），调用方应回落到 `engine_pick`。
 ///
-/// `λ = 0` 分支直接返回 `engine_pick`（目标值 = 该候选的样本均值），与引擎口径逐位一致；
-/// 罚项与护栏只存在于 `λ > 0` 分支，不存在「风险预算关了但罚项还在扣」的路径。
+/// `λ = 0` 分支直接返回 `engine_pick`（目标值 = 该候选的样本均值，动作下标与引擎一致）；
+/// 罚项只存在于 `λ > 0` 分支，不存在「风险预算关了但罚项还在扣」的路径。
+/// 注意：这里保证的是**动作下标相同**；`objective` 是按原始样本累加的诊断值，
+/// 不宣称与引擎内部归约顺序逐位一致。
 #[must_use]
 pub fn pick(
     rows: &[Vec<f64>],
@@ -255,42 +258,45 @@ pub fn pick(
     z: Option<f64>,
     gate: Gate,
 ) -> Option<Pick> {
-    if rows.is_empty() || rows[0].is_empty() {
+    if engine_pick >= rows.len() || rows[0].is_empty() {
         return None;
     }
     let n = rows[0].len();
-    if rows.iter().any(|r| r.len() != n) {
+    if rows
+        .iter()
+        .any(|r| r.len() != n || r.iter().any(|v| !v.is_finite()))
+    {
         return None;
     }
-    let stats: Vec<Stats> = rows
-        .iter()
-        .map(|r| stats(r, cfg.alpha))
-        .collect::<Option<Vec<_>>>()?;
-    let lambda = cfg.lambda(z, gate);
-    let best_median = stats.iter().map(|s| s.median).fold(f64::NEG_INFINITY, f64::max);
+    let lambda = if cfg.enabled { cfg.lambda(z, gate) } else { 0.0 };
     // λ = 0 分支：J = E[Z]，直接返回引擎均值 argmax，逐位与基线一致。
     // 这里必须早返回而不是"把两项都乘 0"：先算再乘会引入重排/舍入差，A1 对照立刻失真。
-    if lambda <= 0.0 {
-        let index = engine_pick.min(stats.len() - 1);
+    if lambda == 0.0 {
+        let index = engine_pick;
+        let selected = stats(&rows[index], cfg.alpha)?;
         return Some(Pick {
             index,
-            stats: stats[index],
-            objective: stats[index].mean,
+            stats: selected,
+            objective: selected.mean,
             lambda: 0.0,
             mean_pick: engine_pick,
         });
     }
-    // λ > 0 分支：先由 μ·max(0, ·) 的硬护栏剔除低中位数候选，再按混合目标择优
-    let guard = best_median - cfg.delta;
+    // λ > 0 分支：中位数差只产生软罚，不淘汰候选（公式里没有硬过滤）
+    let stats: Vec<Stats> = rows
+        .iter()
+        .map(|r| stats(r, cfg.alpha))
+        .collect::<Option<Vec<_>>>()?;
+    let best_median = stats
+        .iter()
+        .map(|s| s.median)
+        .fold(f64::NEG_INFINITY, f64::max);
     let mut best: Option<(usize, f64)> = None;
     for (index, s) in stats.iter().enumerate() {
-        if s.median < guard {
-            continue;
-        }
         let penalty = cfg.mu * (best_median - s.median - cfg.delta).max(0.0);
         let objective = (1.0 - lambda) * s.mean + lambda * s.ucv - penalty;
         if !objective.is_finite() {
-            continue;
+            return None;
         }
         let better = match best {
             None => true,
@@ -443,7 +449,9 @@ mod tests {
         // 最高分翻倍时上尾不会翻倍（质量加权吸收单点）
         let mut w = v.clone();
         w[9] = 2000.0;
-        assert!(upper_tail_mean(&w, 0.15) < 1.6 * ucv);
+        assert!((upper_tail_mean(&w, 0.15) - 204.0 / 0.15).abs() < 1e-9);
+        // α·n <= 1 时直接取最大值
+        assert_eq!(upper_tail_mean(&w, 0.05), 2000.0);
         // α = 1 退化为全样本均值
         let mean: f64 = v.iter().sum::<f64>() / v.len() as f64;
         assert!((upper_tail_mean(&v, 1.0) - mean).abs() < 1e-9);
@@ -476,37 +484,40 @@ mod tests {
         assert_eq!(zero.lambda, 0.0);
         assert_eq!(zero.index, 1, "λ=0 时罚项/护栏都不得生效");
         assert!((zero.objective - 1300.0 / 3.0).abs() < 1e-9, "objective = {}", zero.objective);
-        // λ 打开后同一条偏态动作被硬护栏挡住
+        // λ 打开后同一条偏态动作因扣罚而落后（不是被过滤）
         let on = pick(&rows, 1, &cfg(), Some(99.0), Gate::default()).expect("pick");
         assert!(on.lambda > 0.0);
         assert_eq!(on.index, 0, "低中位数搏命必须被护栏剔除");
     }
 
     #[test]
-    fn negligible_sigmoid_returns_exact_zero() {
-        // sigmoid 深负尾部给出 1e-66 量级的正数：lambda() 归零，下游走 λ = 0 分支
+    fn positive_budget_still_activates_penalty() {
+        // 深负尾仍给出严格正的 lambda：进 λ > 0 分支，罚项生效（没有死区）
         let c = cfg();
-        assert_eq!(c.lambda(Some(-50.0), Gate::default()), 0.0);
-        assert!(c.lambda(Some(0.5), Gate::default()) > 0.0);
+        let tiny = c.lambda(Some(-50.0), Gate::default());
+        assert!(tiny > 0.0, "lambda = {tiny}");
+        assert!(tiny < 1e-9);
         let rows = vec![vec![400.0, 400.0, 400.0], vec![100.0, 100.0, 1100.0]];
         let p = pick(&rows, 1, &c, Some(-50.0), Gate::default()).expect("pick");
-        assert_eq!(p.lambda, 0.0);
-        assert_eq!(p.index, 1, "λ = 0 分支必须与均值 argmax 一致");
+        assert!(p.lambda > 0.0);
+        assert_eq!(p.index, 0, "极小 lambda 下罚项仍把低中位数候选压到均值冠军之下");
     }
 
     #[test]
-    fn guard_blocks_low_median_gamble() {
+    fn low_median_can_win_after_paying_penalty() {
         let c = cfg();
-        // 候选 1 右尾 9000 极厚，但中位数 100 比候选 0 的 400 低 300 > δ=200
+        // 候选 1：均值 3036.67、中位数 100（比候选 0 的 400 低 300 > δ=200）、上尾 9000
+        // J1 = 0.6×3036.67 + 0.4×9000 − 8×100 = 4622，仍高于候选 0 的 400
         let rows = vec![vec![400.0, 400.0, 400.0], vec![10.0, 100.0, 9000.0]];
         let p = pick(&rows, 1, &c, Some(99.0), Gate::default()).expect("pick");
         assert!(p.lambda > 0.39);
-        assert_eq!(p.index, 0, "低中位数候选必须被硬护栏剔除");
+        assert_eq!(p.index, 1, "中位数差只扣分，不淘汰");
+        assert!((p.objective - 4622.0).abs() < 1e-9);
     }
 
     #[test]
-    fn guard_dominates_soft_penalty() {
-        // 通过硬护栏的候选，软罚项恒为 0：μ 只在护栏被关掉时才起作用
+    fn within_delta_has_no_penalty() {
+        // 中位数差在 δ 以内的候选罚项为 0；这条只验证容差内不扣分，不是「所有候选恒无罚」
         let c = cfg();
         let rows = vec![vec![400.0, 400.0, 400.0], vec![250.0, 300.0, 350.0]];
         let p = pick(&rows, 0, &c, Some(99.0), Gate::default()).expect("pick");
@@ -538,7 +549,8 @@ mod tests {
     fn tie_prefers_engine_pick() {
         let c = cfg();
         let rows = vec![vec![10.0, 10.0, 10.0], vec![10.0, 10.0, 10.0]];
-        let p = pick(&rows, 1, &c, None, Gate::default()).expect("pick");
+        let p = pick(&rows, 1, &c, Some(c.z0), Gate::default()).expect("pick");
+        assert!(p.lambda > 0.0);
         assert_eq!(p.index, 1);
     }
 
