@@ -76,7 +76,10 @@ impl DarcConfig {
             return Err(format!("darc.alpha 必须落在 (0,1]，实际 {}", self.alpha));
         }
         if !(0.0..=1.0).contains(&self.lambda_max) {
-            return Err(format!("darc.lambda_max 必须落在 [0,1]，实际 {}", self.lambda_max));
+            return Err(format!(
+                "darc.lambda_max 必须落在 [0,1]，实际 {}",
+                self.lambda_max
+            ));
         }
         if !self.k.is_finite() || self.k <= 0.0 {
             return Err(format!("darc.k 必须为正有限值，实际 {}", self.k));
@@ -114,7 +117,11 @@ impl DarcConfig {
         // 溢出安全的形式：|x| 上取 exp，负半轴用 e/(1+e)，不出现 inf/inf
         let x = self.k * (z - self.z0);
         let e = (-x.abs()).exp();
-        let sigmoid = if x >= 0.0 { 1.0 / (1.0 + e) } else { e / (1.0 + e) };
+        let sigmoid = if x >= 0.0 {
+            1.0 / (1.0 + e)
+        } else {
+            e / (1.0 + e)
+        };
         self.lambda_max * sigmoid
     }
 }
@@ -219,7 +226,11 @@ pub fn upper_tail_mean(sorted: &[f64], alpha: f64) -> f64 {
         mass += take;
         left -= take;
     }
-    if mass > 0.0 { acc / mass } else { sorted[n - 1] }
+    if mass > 0.0 {
+        acc / mass
+    } else {
+        sorted[n - 1]
+    }
 }
 
 /// 计算一个候选的分布摘要；`scores` 为同一批配对种子的终局分
@@ -237,7 +248,12 @@ pub fn stats(scores: &[f64], alpha: f64) -> Option<Stats> {
     if !mean.is_finite() || !median.is_finite() || !ucv.is_finite() {
         return None;
     }
-    Some(Stats { mean, median, ucv, n })
+    Some(Stats {
+        mean,
+        median,
+        ucv,
+        n,
+    })
 }
 
 /// 按 D-ARC 目标选一个候选
@@ -268,7 +284,11 @@ pub fn pick(
     {
         return None;
     }
-    let lambda = if cfg.enabled { cfg.lambda(z, gate) } else { 0.0 };
+    let lambda = if cfg.enabled {
+        cfg.lambda(z, gate)
+    } else {
+        0.0
+    };
     // λ = 0 分支：J = E[Z]，直接返回引擎均值 argmax，逐位与基线一致。
     // 这里必须早返回而不是"把两项都乘 0"：先算再乘会引入重排/舍入差，A1 对照立刻失真。
     if lambda == 0.0 {
@@ -483,7 +503,11 @@ mod tests {
         let zero = pick(&rows, 1, &off, Some(99.0), Gate::default()).expect("pick");
         assert_eq!(zero.lambda, 0.0);
         assert_eq!(zero.index, 1, "λ=0 时罚项/护栏都不得生效");
-        assert!((zero.objective - 1300.0 / 3.0).abs() < 1e-9, "objective = {}", zero.objective);
+        assert!(
+            (zero.objective - 1300.0 / 3.0).abs() < 1e-9,
+            "objective = {}",
+            zero.objective
+        );
         // λ 打开后同一条偏态动作因扣罚而落后（不是被过滤）
         let on = pick(&rows, 1, &cfg(), Some(99.0), Gate::default()).expect("pick");
         assert!(on.lambda > 0.0);
@@ -500,7 +524,10 @@ mod tests {
         let rows = vec![vec![400.0, 400.0, 400.0], vec![100.0, 100.0, 1100.0]];
         let p = pick(&rows, 1, &c, Some(-50.0), Gate::default()).expect("pick");
         assert!(p.lambda > 0.0);
-        assert_eq!(p.index, 0, "极小 lambda 下罚项仍把低中位数候选压到均值冠军之下");
+        assert_eq!(
+            p.index, 0,
+            "极小 lambda 下罚项仍把低中位数候选压到均值冠军之下"
+        );
     }
 
     #[test]

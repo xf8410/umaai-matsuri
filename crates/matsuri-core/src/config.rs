@@ -8,8 +8,8 @@
 //! 按卡组的融合 / 教诲落位 / 训练员旋钮在 [`crate::deck_config`] 的 `[decks.*]` 段；
 //! `MatsuriConfig.deck` 是本次跑局解析后的生效参数（`#[serde(skip)]`，文件里不出现）。
 
-use std::path::Path;
 use crate::darc::DarcConfig;
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};

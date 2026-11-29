@@ -398,7 +398,11 @@ impl MatsuriSearchTrainer {
         }
         let rows: Option<Vec<Vec<f64>>> = per
             .iter()
-            .map(|row| row.iter().map(|&slot| slot.filter(|v| v.is_finite())).collect())
+            .map(|row| {
+                row.iter()
+                    .map(|&slot| slot.filter(|v| v.is_finite()))
+                    .collect()
+            })
             .collect();
         let Some(rows) = rows else {
             return engine_pick;
