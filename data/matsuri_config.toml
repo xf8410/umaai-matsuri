@@ -65,6 +65,8 @@ event = true
 # （每候选 search_n 条 f64；8 候选 × 8192 ≈ 512 KiB 内存）。
 # 目的：锚定左半边（P50 / 均值），只拉伸右尾（P90–P99）；护栏挡掉低中位数搏命。
 # 注意：enabled = true 时引擎 radical_factor_max 会被强制锁 0（避免与 UCVaR 双重加权）。
+# 同时会关掉引擎 UCB 分配（改走 search_uniform）：否则 UCB 会按均值继续给“当前领先者”加注，
+# 高上限动作拿不到样本，末端 D-ARC 就只剩重排残局。代价：总次数 = 候选数 × search_n。
 # 阶段 1 推荐对照：enabled=true, lambda_max=0.4, alpha=0.15, k=3.0, z0=0.5,
 #   delta=200, mu=8.0（见 docs/darc.md 的实验矩阵 A1/A2）。
 [search.darc]
