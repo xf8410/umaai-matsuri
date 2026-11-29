@@ -5,6 +5,11 @@ on:
       pairs: {description: "4 = diagnostic pilot", required: true, default: "4"}
       seed0: {description: "First game seed", required: true, default: "41000000"}
       search_n: {description: "Rollouts per candidate", required: true, default: "1024"}
+      umas:
+        description: "逗号分隔的马娘 ID；留空使用默认六马娘"
+        type: string
+        required: false
+        default: "105902"
 permissions: {contents: read, actions: read}
 jobs:
   run:
@@ -27,8 +32,11 @@ jobs:
           set -euo pipefail
           for x in "$P" "$S" "$N"; do [[ $x =~ ^[1-9][0-9]*$ ]]; done
           test "$(nproc)" -ge 4
-          d="benchmark/_local/darc/$GITHUB_SHA/$S-$P-$N"
+          umas=$(jq -r '.inputs.umas // ""' "$GITHUB_EVENT_PATH")
+          suffix=${umas:+-umas-$umas}
+          d="benchmark/_local/darc/$GITHUB_SHA/$S-$P-$N$suffix"
           echo "D=$d" >> "$GITHUB_ENV"
+          echo "DARC_SUFFIX=$suffix" >> "$GITHUB_ENV"
           mkdir -p "$d/sync"
           if (( GITHUB_RUN_ATTEMPT > 1 )); then
             gh run download "$GITHUB_RUN_ID" -n "darc-$((GITHUB_RUN_ATTEMPT-1))" -D "$RUNNER_TEMP/prev"
@@ -39,13 +47,16 @@ jobs:
           cargo build --locked --release -p matsuri-tools --bin bench
       - name: Paired games
         shell: bash
+        env:
+          UMAS: ${{ inputs.umas }}
         run: |
           set -euo pipefail
           if [[ $P == 4 ]]; then export MATSURI_DARC_AUDIT=1; fi
-          bash scripts/darc_run.sh "$P" "$S" "$N" 240
+          bash scripts/darc_run.sh "$P" "$S" "$N" 240 "$UMAS"
           jq -e --argjson p "$P" '.speed.n == $p' "$D/out/summary.json" >/dev/null
           if [[ $P != 4 ]]; then
-            python scripts/darc_bounds.py "$D/out/games.csv" "$S" "$P" > "$D/out/bounds.json"
+            python scripts/darc_bounds.py "$D/out/games.csv" "$S" "$P" "$UMAS" \
+              > "$D/out/bounds.json"
           fi
       - name: Summary
         if: always()
@@ -62,7 +73,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: darc-${{ github.run_attempt }}
+          name: darc-${{ github.run_attempt }}${{ env.DARC_SUFFIX }}
           path: |
             ${{ env.D }}/out/games.csv
             ${{ env.D }}/out/summary.json
