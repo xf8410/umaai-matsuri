@@ -553,11 +553,7 @@ mod tests {
     #[test]
     fn rank_returns_every_candidate_in_objective_order() {
         let c = cfg();
-        let rows = [
-            vec![400.0; 3],
-            vec![100.0, 100.0, 1100.0],
-            vec![350.0; 3],
-        ];
+        let rows = [vec![400.0; 3], vec![100.0, 100.0, 1100.0], vec![350.0; 3]];
         let gate = Gate::default();
         let z = Some(99.0);
         let ranked = rank(&rows, 1, &c, z, gate).expect("rank");
