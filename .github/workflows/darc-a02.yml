@@ -10,13 +10,22 @@ on:
         type: string
         required: false
         default: "105902"
+      lambda_max:
+        description: "单值或逗号分隔的数值；三档扫描填 0.15,0.20,0.25"
+        type: string
+        required: false
+        default: "0.4"
 permissions: {contents: read, actions: read}
 jobs:
   run:
+    strategy:
+      matrix:
+        lambda_max: ${{ fromJSON(format('[{0}]', inputs.lambda_max || '0.4')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     env:
       P: ${{ inputs.pairs }}
+      LAMBDA_MAX: ${{ matrix.lambda_max }}
       S: ${{ inputs.seed0 }}
       N: ${{ inputs.search_n }}
       GH_TOKEN: ${{ github.token }}
@@ -33,7 +42,7 @@ jobs:
           for x in "$P" "$S" "$N"; do [[ $x =~ ^[1-9][0-9]*$ ]]; done
           test "$(nproc)" -ge 4
           umas=$(jq -r '.inputs.umas // ""' "$GITHUB_EVENT_PATH")
-          suffix=${umas:+-umas-$umas}
+          suffix="${umas:+-umas-$umas}-lm-${LAMBDA_MAX//./p}"
           d="benchmark/_local/darc/$GITHUB_SHA/$S-$P-$N$suffix"
           echo "D=$d" >> "$GITHUB_ENV"
           echo "DARC_SUFFIX=$suffix" >> "$GITHUB_ENV"
@@ -52,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ $P == 4 ]]; then export MATSURI_DARC_AUDIT=1; fi
-          bash scripts/darc_run.sh "$P" "$S" "$N" 240 "$UMAS"
+          bash scripts/darc_run.sh "$P" "$S" "$N" 240 "$UMAS" "$LAMBDA_MAX"
           jq -e --argjson p "$P" '.speed.n == $p' "$D/out/summary.json" >/dev/null
           if [[ $P != 4 ]]; then
             python scripts/darc_bounds.py "$D/out/games.csv" "$S" "$P" "$UMAS" \

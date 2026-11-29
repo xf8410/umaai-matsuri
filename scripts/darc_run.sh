@@ -2,6 +2,7 @@
 set -euo pipefail
 pairs=$1 seed=$2 n=$3 minutes=$4
 umas=${5-}
+lambda_max=${6:-0.4}
 uma_args=()
 if [[ -n $umas ]]; then
   [[ $umas =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || exit 2
@@ -9,8 +10,8 @@ if [[ -n $umas ]]; then
 fi
 for x in "$pairs" "$seed" "$n" "$minutes"; do [[ $x =~ ^[1-9][0-9]*$ ]]; done
 sha=$(git rev-parse HEAD)
-dir="benchmark/_local/darc/$sha/$seed-$pairs-$n${umas:+-umas-$umas}"
-python scripts/darc_configs.py "$n"
+dir="benchmark/_local/darc/$sha/$seed-$pairs-$n${umas:+-umas-$umas}-lm-${lambda_max//./p}"
+python scripts/darc_configs.py "$n" "$lambda_max"
 mkdir -p "$dir"
 python scripts/search_check.py --out "$dir/out" --sync "$dir/sync" \
   --check speed=benchmark/decks/speed_build.csv,data/darc-A2.toml \
