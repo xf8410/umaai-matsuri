@@ -62,8 +62,12 @@ impl DarcConfig {
         let checks = [
             (self.alpha > 0.0 && self.alpha <= 1.0, "alpha 必须在 (0,1]"),
             (
-                (0.15..=0.25).contains(&self.lambda_max),
-                "lambda_max 必须在 [0.15,0.25]",
+                self.lambda_max == 0.0 || (0.15..=0.25).contains(&self.lambda_max),
+                if self.lambda_max > 0.0 && self.lambda_max < 0.15 {
+                    "lambda_max 在 (0,0.15) 内无效；A1 对照请用 0"
+                } else {
+                    "lambda_max 必须为 0（A1 对照）或在 [0.15,0.25] 内"
+                },
             ),
             (self.k.is_finite() && self.k > 0.0, "k 必须为正有限值"),
             (self.z0.is_finite(), "z0 必须有限"),

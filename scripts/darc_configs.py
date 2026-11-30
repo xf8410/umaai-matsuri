@@ -10,9 +10,9 @@ if n < 1:
 try:
     lambda_max = float(sys.argv[2]) if len(sys.argv) > 2 else 0.4
 except ValueError:
-    raise SystemExit("lambda_max must be a number in (0, 1]")
-if not 0 < lambda_max <= 1:
-    raise SystemExit("lambda_max must be in (0, 1]")
+    raise SystemExit("lambda_max must be a number in [0, 1]")
+if not 0 <= lambda_max <= 1:
+    raise SystemExit("lambda_max must be in [0, 1]")
 data = Path("data")
 with (data / "matsuri_config.toml").open("rb") as f:
     base = tomllib.load(f)
