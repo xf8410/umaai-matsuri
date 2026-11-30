@@ -59,7 +59,9 @@ impl MatsuriTerminal {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// offset 已含此前各段的累计值；位于段起点时，本段经历了零回合。
@@ -128,7 +130,11 @@ fn weighted_pt(candidates: &[SearchCandidate]) -> f64 {
     if total_n <= 0.0 {
         return 0.0;
     }
-    candidates.iter().map(|c| c.pt * f64::from(c.n)).sum::<f64>() / total_n
+    candidates
+        .iter()
+        .map(|c| c.pt * f64::from(c.n))
+        .sum::<f64>()
+        / total_n
 }
 
 /// 叶子估值器接口（预留，当前不进入搜索路径）。
@@ -184,7 +190,10 @@ impl RolloutHealth {
 
     #[must_use]
     pub fn max_career_failed_rate(&self) -> f64 {
-        self.career_failed_rate.iter().copied().fold(0.0f64, f64::max)
+        self.career_failed_rate
+            .iter()
+            .copied()
+            .fold(0.0f64, f64::max)
     }
 }
 
@@ -199,7 +208,10 @@ struct Decision {
 
 impl Decision {
     fn fallback(index: usize) -> Self {
-        Self { index, ..Self::default() }
+        Self {
+            index,
+            ..Self::default()
+        }
     }
 
     /// 先在同一搜索候选表内比较，再把最终下标映射到调用方空间。
@@ -384,7 +396,13 @@ impl MatsuriSearchTrainer {
         let baseline = if n == 0 { f64::NAN } else { sum / n as f64 };
         let z = {
             let mut history = lock(&self.baselines);
-            observe_baseline(&mut history, turn, baseline, progress, self.darc.min_history)
+            observe_baseline(
+                &mut history,
+                turn,
+                baseline,
+                progress,
+                self.darc.min_history,
+            )
         };
 
         let mut depth = 0;
@@ -579,9 +597,9 @@ impl MatsuriSearchTrainer {
         };
         let subset: Vec<Action> = keep.iter().map(|&index| actions[index].clone()).collect();
         let started = Instant::now();
-        let out = self
-            .search
-            .search::<MatsuriTerminal, _>(game, &subset, rng, MatsuriTerminal::of)?;
+        let out =
+            self.search
+                .search::<MatsuriTerminal, _>(game, &subset, rng, MatsuriTerminal::of)?;
         let pick = self.darc_pick(game, &out, forced.is_some());
         let picked = pick.map_or(out.best_action_idx, |p| p.index);
         let decision = Decision::from_pick(
@@ -621,12 +639,15 @@ impl MatsuriSearchTrainer {
     ) -> Result<Decision> {
         let (subset, map) = self.prune(game, actions, ADVICE_TOPK)?;
         if subset.len() < 2 {
-            return self.fallback.select_action(game, actions, rng).map(Decision::fallback);
+            return self
+                .fallback
+                .select_action(game, actions, rng)
+                .map(Decision::fallback);
         }
         let started = Instant::now();
-        let out = self
-            .search
-            .search::<MatsuriTerminal, _>(game, &subset, rng, MatsuriTerminal::of)?;
+        let out =
+            self.search
+                .search::<MatsuriTerminal, _>(game, &subset, rng, MatsuriTerminal::of)?;
         let pick = self.darc_pick(game, &out, false);
         let picked = pick.map_or(out.best_action_idx, |p| p.index);
         let decision = Decision::from_pick(pick, out.best_action_idx, |i| map[i], |_| Some(false));
@@ -783,11 +804,17 @@ impl Trainer<MatsuriGame> for MatsuriSearchTrainer {
                         event.id
                     );
                     self.clear_last();
-                    Decision::fallback(self.fallback.select_event_choice(game, event, choices, rng)?)
+                    Decision::fallback(
+                        self.fallback
+                            .select_event_choice(game, event, choices, rng)?,
+                    )
                 }
             }
         } else {
-            Decision::fallback(self.fallback.select_event_choice(game, event, choices, rng)?)
+            Decision::fallback(
+                self.fallback
+                    .select_event_choice(game, event, choices, rng)?,
+            )
         };
         Ok(self.finish_decision(game, decision))
     }
@@ -821,7 +848,10 @@ mod tests {
         let cfg = MatsuriConfig::default();
         for (turn, expected) in [(0, 0.0), (69, 3307.86), (70, 3355.86), (71, 3378.68)] {
             let actual = progress_at(turn, &cfg.deck.luck.segments);
-            assert!((actual - expected).abs() < 1e-8, "T{turn}: {actual} != {expected}");
+            assert!(
+                (actual - expected).abs() < 1e-8,
+                "T{turn}: {actual} != {expected}"
+            );
         }
     }
 
@@ -840,21 +870,34 @@ mod tests {
 
     #[test]
     fn decision_compares_local_indices_and_preserves_unknown_risk() {
-        let cfg = DarcConfig { enabled: true, delta: 0.0, ..Default::default() };
-        let gate = DarcGate { turn: 24, ..Default::default() };
+        let cfg = DarcConfig {
+            enabled: true,
+            delta: 0.0,
+            ..Default::default()
+        };
+        let gate = DarcGate {
+            turn: 24,
+            ..Default::default()
+        };
         let rows = [vec![0.0; 3], vec![10.0; 3]];
         let map = [4, 9];
 
         let pick = darc::pick(&rows, 0, &cfg, Some(2.0), gate);
         let d = Decision::from_pick(pick, 0, |i| map[i], |_| None);
-        assert_eq!((d.index, d.triggered, d.changed, d.high_failure_training), (9, true, true, None));
+        assert_eq!(
+            (d.index, d.triggered, d.changed, d.high_failure_training),
+            (9, true, true, None)
+        );
 
         let pick = darc::pick(&rows, 0, &cfg, None, gate);
         let d = Decision::from_pick(pick, 0, |i| map[i], |_| Some(false));
         assert_eq!((d.index, d.triggered, d.changed), (4, false, false));
 
         let d = Decision::from_pick(None, 0, |i| map[i], |_| panic!("回退不应判定风险"));
-        assert_eq!((d.index, d.triggered, d.changed, d.high_failure_training), (4, false, false, None));
+        assert_eq!(
+            (d.index, d.triggered, d.changed, d.high_failure_training),
+            (4, false, false, None)
+        );
     }
 
     #[test]
@@ -920,7 +963,9 @@ mod tests {
 
         let actions = vec![Action::Train(0), Action::Rest];
         let mut rng = StdRng::seed_from_u64(42);
-        let chosen = trainer.select_action(&game, &actions, &mut rng).expect("搜索决策");
+        let chosen = trainer
+            .select_action(&game, &actions, &mut rng)
+            .expect("搜索决策");
         let summary = trainer.last_search().expect("搜索路径应留下摘要");
         assert_eq!(summary.chosen, chosen);
         assert_eq!(summary.candidates.len(), actions.len());
@@ -936,7 +981,9 @@ mod tests {
         }
 
         let single = vec![Action::Race];
-        trainer.select_action(&game, &single, &mut rng).expect("单候选决策");
+        trainer
+            .select_action(&game, &single, &mut rng)
+            .expect("单候选决策");
         assert!(trainer.last_search().is_none());
 
         let mut expected = RunStats::default();
@@ -959,7 +1006,9 @@ mod tests {
         let actions = vec![Action::Train(0), Action::Rest];
         let mut rng = StdRng::seed_from_u64(123);
         let mut probe = StdRng::seed_from_u64(123);
-        trainer.select_action(&game, &actions, &mut rng).expect("搜索决策");
+        trainer
+            .select_action(&game, &actions, &mut rng)
+            .expect("搜索决策");
         probe.next_u64();
         assert_eq!(rng.next_u64(), probe.next_u64());
     }
@@ -979,12 +1028,16 @@ mod tests {
         game.plan = game.derive_plan();
         game.base.distribution = vec![Vec::new(); 5];
         let actions = game.list_actions().expect("候选动作");
-        let race = game.forced_race(&actions).expect("期限回合只剩比赛可避免育成失败");
+        let race = game
+            .forced_race(&actions)
+            .expect("期限回合只剩比赛可避免育成失败");
         assert!(actions.len() > 1);
 
         let mut rng = StdRng::seed_from_u64(123);
         let mut probe = StdRng::seed_from_u64(123);
-        let chosen = trainer.select_action(&game, &actions, &mut rng).expect("搜索决策");
+        let chosen = trainer
+            .select_action(&game, &actions, &mut rng)
+            .expect("搜索决策");
         assert_eq!(chosen, race);
         let summary = trainer.last_search().expect("仍走搜索、留下摘要");
         assert_eq!(summary.candidates.len(), 1);
@@ -995,4 +1048,3 @@ mod tests {
         assert_eq!(rng.next_u64(), probe.next_u64());
     }
 }
-

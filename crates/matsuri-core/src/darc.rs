@@ -61,16 +61,27 @@ impl DarcConfig {
     pub fn validate(&self) -> Result<(), String> {
         let checks = [
             (self.alpha > 0.0 && self.alpha <= 1.0, "alpha 必须在 (0,1]"),
-            ((0.15..=0.25).contains(&self.lambda_max), "lambda_max 必须在 [0.15,0.25]"),
+            (
+                (0.15..=0.25).contains(&self.lambda_max),
+                "lambda_max 必须在 [0.15,0.25]",
+            ),
             (self.k.is_finite() && self.k > 0.0, "k 必须为正有限值"),
             (self.z0.is_finite(), "z0 必须有限"),
-            (self.delta.is_finite() && self.delta >= 0.0, "delta 必须为非负有限值"),
+            (
+                self.delta.is_finite() && self.delta >= 0.0,
+                "delta 必须为非负有限值",
+            ),
             (self.mu.is_finite() && self.mu >= 0.0, "mu 必须为非负有限值"),
             (self.min_history >= 2, "min_history 必须至少为 2"),
             (self.min_turn >= 24, "min_turn 不能早于 24"),
-            (self.z_trigger.is_finite() && self.z_trigger >= 0.8, "z_trigger 必须有限且至少为 0.8"),
-            (self.max_trigger_ratio > 0.0 && self.max_trigger_ratio <= 0.30,
-             "max_trigger_ratio 必须在 (0,0.30]"),
+            (
+                self.z_trigger.is_finite() && self.z_trigger >= 0.8,
+                "z_trigger 必须有限且至少为 0.8",
+            ),
+            (
+                self.max_trigger_ratio > 0.0 && self.max_trigger_ratio <= 0.30,
+                "max_trigger_ratio 必须在 (0,0.30]",
+            ),
         ];
         for (ok, msg) in checks {
             if !ok {
@@ -83,14 +94,22 @@ impl DarcConfig {
     #[must_use]
     pub fn lambda(&self, z: Option<f64>, gate: Gate) -> f64 {
         let Some(z) = z else { return 0.0 };
-        if !self.enabled || !gate.open() || gate.turn < self.min_turn
-            || !z.is_finite() || z < self.z_trigger
+        if !self.enabled
+            || !gate.open()
+            || gate.turn < self.min_turn
+            || !z.is_finite()
+            || z < self.z_trigger
         {
             return 0.0;
         }
         let x = self.k * (z - self.z0);
         let e = (-x.abs()).exp();
-        self.lambda_max * if x >= 0.0 { 1.0 / (1.0 + e) } else { e / (1.0 + e) }
+        self.lambda_max
+            * if x >= 0.0 {
+                1.0 / (1.0 + e)
+            } else {
+                e / (1.0 + e)
+            }
     }
 }
 
@@ -186,8 +205,12 @@ pub fn stats(scores: &[f64], alpha: f64) -> Option<Stats> {
     let mean = scores.iter().sum::<f64>() / n as f64;
     let median = quantile(&sorted, 0.5);
     let ucv = upper_tail_mean(&sorted, alpha);
-    (mean.is_finite() && median.is_finite() && ucv.is_finite())
-        .then_some(Stats { mean, median, ucv, n })
+    (mean.is_finite() && median.is_finite() && ucv.is_finite()).then_some(Stats {
+        mean,
+        median,
+        ucv,
+        n,
+    })
 }
 
 /// 输入或排序计算非法时整次返回 None。正预算下，参考动作固定为引擎首选；
@@ -236,7 +259,13 @@ pub fn rank(
         if !objective.is_finite() {
             return None;
         }
-        picks.push(Pick { index, stats: s, objective, lambda, mean_pick: engine_pick });
+        picks.push(Pick {
+            index,
+            stats: s,
+            objective,
+            lambda,
+            mean_pick: engine_pick,
+        });
     }
     let ranked = if lambda == 0.0 {
         picks.swap(0, engine_pick);
@@ -245,7 +274,9 @@ pub fn rank(
         &mut picks[..]
     };
     ranked.sort_unstable_by(|a, b| {
-        b.objective.partial_cmp(&a.objective).expect("finite objectives")
+        b.objective
+            .partial_cmp(&a.objective)
+            .expect("finite objectives")
             .then_with(|| (b.index == engine_pick).cmp(&(a.index == engine_pick)))
             .then_with(|| a.index.cmp(&b.index))
     });
@@ -272,13 +303,19 @@ pub struct BaselineHistory {
 
 impl BaselineHistory {
     #[must_use]
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     #[must_use]
-    pub fn len(&self) -> usize { self.residuals.len() }
+    pub fn len(&self) -> usize {
+        self.residuals.len()
+    }
 
     #[must_use]
-    pub fn is_empty(&self) -> bool { self.residuals.is_empty() }
+    pub fn is_empty(&self) -> bool {
+        self.residuals.is_empty()
+    }
 
     fn residual(&self, baseline: f64, progress: f64) -> Option<f64> {
         let (e0, p0) = self.anchor?;
@@ -309,7 +346,8 @@ impl BaselineHistory {
     /// 记录每回合第一个有效基线；重复回合、乱序调用及非有限输入不写入。
     /// 开局缺失时调用方应停用该局历史，不能拿中途的点补作开局。
     pub fn push(&mut self, turn: usize, baseline: f64, progress: f64) {
-        if !baseline.is_finite() || !progress.is_finite()
+        if !baseline.is_finite()
+            || !progress.is_finite()
             || self.residuals.last().is_some_and(|&(t, _)| t >= turn)
         {
             return;
@@ -320,7 +358,9 @@ impl BaselineHistory {
         }
     }
 
-    pub fn clear(&mut self) { *self = Self::default(); }
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// 每局一个实例。健康参考区间为 5%-15%，不是强制配额。
@@ -340,7 +380,13 @@ impl RunStats {
     /// `changed` 比较最终动作与原引擎动作，不比较不同候选表的局部下标。
     /// `high_failure_training` 使用引擎的真实失败率判定：非训练传 Some(false)，
     /// 高失败率训练传 Some(true)，无法判定传 None，不把未知算作低风险。
-    pub fn record(&mut self, turn: usize, triggered: bool, changed: bool, high_failure_training: Option<bool>) {
+    pub fn record(
+        &mut self,
+        turn: usize,
+        triggered: bool,
+        changed: bool,
+        high_failure_training: Option<bool>,
+    ) {
         self.turns.insert(turn);
         self.decisions += 1;
         if triggered {
@@ -357,9 +403,13 @@ impl RunStats {
     }
 
     /// 分母为出现实际决策的不同回合数；无回合时返回 None。
-    pub fn trigger_ratio(&self) -> Option<f64> { ratio(self.triggered.len(), self.turns.len()) }
+    pub fn trigger_ratio(&self) -> Option<f64> {
+        ratio(self.triggered.len(), self.turns.len())
+    }
 
-    pub fn change_ratio(&self) -> Option<f64> { ratio(self.changed, self.decisions) }
+    pub fn change_ratio(&self) -> Option<f64> {
+        ratio(self.changed, self.decisions)
+    }
 
     /// 改判且风险可判定的决策中，最终选了高失败率训练的比例。
     pub fn high_failure_ratio(&self) -> Option<f64> {
@@ -367,7 +417,8 @@ impl RunStats {
     }
 
     pub fn over_triggered(&self, cfg: &DarcConfig) -> bool {
-        self.trigger_ratio().is_some_and(|r| r > cfg.max_trigger_ratio)
+        self.trigger_ratio()
+            .is_some_and(|r| r > cfg.max_trigger_ratio)
     }
 }
 
@@ -383,11 +434,14 @@ impl fmt::Display for RunStats {
                 None => format!("{n}/{d} (N/A)"),
             }
         }
-        write!(f, "λ>0 回合={}，改判决策={}，改判中高失败率训练={}，改判风险未知={}",
+        write!(
+            f,
+            "λ>0 回合={}，改判决策={}，改判中高失败率训练={}，改判风险未知={}",
             fraction(self.triggered.len(), self.turns.len()),
             fraction(self.changed, self.decisions),
             fraction(self.high_failure, self.changed - self.unknown_failure),
-            self.unknown_failure)
+            self.unknown_failure
+        )
     }
 }
 
@@ -396,10 +450,18 @@ mod tests {
     use super::*;
 
     fn cfg() -> DarcConfig {
-        DarcConfig { enabled: true, ..Default::default() }
+        DarcConfig {
+            enabled: true,
+            ..Default::default()
+        }
     }
 
-    fn gate(turn: usize) -> Gate { Gate { turn, ..Default::default() } }
+    fn gate(turn: usize) -> Gate {
+        Gate {
+            turn,
+            ..Default::default()
+        }
+    }
 
     #[test]
     fn anchored_z_is_offset_invariant_and_uses_segment_progress() {
@@ -431,7 +493,10 @@ mod tests {
 
     #[test]
     fn turn_threshold_is_inclusive() {
-        let c = DarcConfig { min_turn: 36, ..cfg() };
+        let c = DarcConfig {
+            min_turn: 36,
+            ..cfg()
+        };
         assert_eq!(c.lambda(Some(99.0), gate(35)), 0.0);
         assert!(c.lambda(Some(0.8), gate(36)) > 0.0);
     }
@@ -443,7 +508,16 @@ mod tests {
             assert_eq!(c.lambda(z, gate(24)), 0.0);
         }
         assert_eq!(c.lambda(Some(0.8), gate(24)), c.lambda_max / 2.0);
-        assert_eq!(c.lambda(Some(2.0), Gate { ill: true, ..gate(24) }), 0.0);
+        assert_eq!(
+            c.lambda(
+                Some(2.0),
+                Gate {
+                    ill: true,
+                    ..gate(24)
+                }
+            ),
+            0.0
+        );
     }
 
     #[test]
@@ -451,7 +525,11 @@ mod tests {
         // 全部逐对严格为负与两边中位数相同在数学上不相容。
         // 这里两边连边际分布都相同，但逐对差 [-1,-1,2] 的中位数严格为负。
         let rows = [vec![1.0, 2.0, 0.0], vec![0.0, 1.0, 2.0]];
-        let c = DarcConfig { delta: 0.0, mu: 4.0, ..cfg() };
+        let c = DarcConfig {
+            delta: 0.0,
+            mu: 4.0,
+            ..cfg()
+        };
         let r = rank(&rows, 0, &c, Some(2.0), gate(24)).unwrap();
         assert_eq!(r.len(), 2);
         assert_eq!(r[0].index, 0);
@@ -461,7 +539,11 @@ mod tests {
 
     #[test]
     fn positive_delta_is_required_gain_but_penalty_is_soft() {
-        let c = DarcConfig { delta: 2.0, mu: 1.0, ..cfg() };
+        let c = DarcConfig {
+            delta: 2.0,
+            mu: 1.0,
+            ..cfg()
+        };
         let rows = [vec![0.0; 3], vec![1.0, 1.0, 100.0], vec![2.0; 3]];
         let r = rank(&rows, 0, &c, Some(2.0), gate(24)).unwrap();
         assert_eq!(r[0].index, 1);
@@ -490,18 +572,31 @@ mod tests {
 
     #[test]
     fn zero_budget_pins_engine_and_preserves_original_sum_order() {
-        let rows = [vec![0.25; 3], vec![1e16, -1e16, 1.0], vec![0.25; 3], vec![-1.0; 3]];
+        let rows = [
+            vec![0.25; 3],
+            vec![1e16, -1e16, 1.0],
+            vec![0.25; 3],
+            vec![-1.0; 3],
+        ];
         let r = rank(&rows, 3, &cfg(), Some(5.0), gate(23)).unwrap();
         assert_eq!(r.iter().map(|p| p.index).collect::<Vec<_>>(), [3, 1, 0, 2]);
         assert_eq!(r[1].objective, 1.0 / 3.0);
-        assert!(r.iter().all(|p| p.lambda == 0.0 && p.objective == p.stats.mean));
+        assert!(
+            r.iter()
+                .all(|p| p.lambda == 0.0 && p.objective == p.stats.mean)
+        );
     }
 
     #[test]
     fn invalid_input_falls_back_in_both_branches() {
         for z in [None, Some(2.0)] {
-            for rows in [vec![], vec![vec![]], vec![vec![1.0], vec![2.0; 2]],
-                         vec![vec![1.0], vec![f64::NAN]], vec![vec![f64::INFINITY]]] {
+            for rows in [
+                vec![],
+                vec![vec![]],
+                vec![vec![1.0], vec![2.0; 2]],
+                vec![vec![1.0], vec![f64::NAN]],
+                vec![vec![f64::INFINITY]],
+            ] {
                 assert!(rank(&rows, 0, &cfg(), z, gate(24)).is_none());
             }
             assert!(rank(&[vec![0.0]], 1, &cfg(), z, gate(24)).is_none());
@@ -510,7 +605,11 @@ mod tests {
 
     #[test]
     fn nonfinite_pair_or_objective_invalidates_entire_ranking() {
-        let c = DarcConfig { delta: 0.0, mu: f64::MAX, ..cfg() };
+        let c = DarcConfig {
+            delta: 0.0,
+            mu: f64::MAX,
+            ..cfg()
+        };
         for rows in [[vec![2.0], vec![0.0]], [vec![f64::MAX], vec![-f64::MAX]]] {
             assert!(rank(&rows, 0, &c, Some(2.0), gate(24)).is_none());
             assert!(pick(&rows, 0, &c, None, gate(24)).is_some());
@@ -529,15 +628,32 @@ mod tests {
     fn config_rejects_relaxed_limits() {
         assert!(cfg().validate().is_ok());
         for c in [
-            DarcConfig { min_turn: 23, ..cfg() },
-            DarcConfig { z_trigger: 0.79, ..cfg() },
-            DarcConfig { lambda_max: 0.4, ..cfg() },
-            DarcConfig { max_trigger_ratio: 0.31, ..cfg() },
-            DarcConfig { alpha: f64::NAN, ..cfg() },
-            DarcConfig { min_history: 1, ..cfg() },
+            DarcConfig {
+                min_turn: 23,
+                ..cfg()
+            },
+            DarcConfig {
+                z_trigger: 0.79,
+                ..cfg()
+            },
+            DarcConfig {
+                lambda_max: 0.4,
+                ..cfg()
+            },
+            DarcConfig {
+                max_trigger_ratio: 0.31,
+                ..cfg()
+            },
+            DarcConfig {
+                alpha: f64::NAN,
+                ..cfg()
+            },
+            DarcConfig {
+                min_history: 1,
+                ..cfg()
+            },
         ] {
             assert!(c.validate().is_err());
         }
     }
 }
-
