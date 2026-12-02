@@ -1,0 +1,19 @@
+{
+  "revision": "de6a3dd5d2b6001a4cdb123596daa9c8c8dff79d",
+  "trainer": "handwritten",
+  "case": "b-ideal",
+  "games": 100,
+  "seed_first": 910200,
+  "seed_last": 910299,
+  "mean": 87540.19,
+  "sd": 1771.9452741110388,
+  "median": 87827.0,
+  "p90_nearest_rank": 89448.0,
+  "min": 82044.0,
+  "max": 90815.0,
+  "best_seeds": [
+    910240
+  ],
+  "ge95000": 0,
+  "ge100000": 0
+}
