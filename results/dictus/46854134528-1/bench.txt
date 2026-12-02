@@ -1,0 +1,3 @@
+# 基线 b-ideal uma=106302 qie=xiaoqie shield=2（狄杜斯 + 小切 + 心情盾 2（理想测试档））
+trainer,search_n,games,score_mean,score_sd,score_delta,score_allow,pt_mean,pt_sd,skill_pt_mean,skill_pt_sd,pt_delta,pt_allow,verdict
+handwritten,0,1,84549.0,0.0,-2949.7,5705.8,11937.0,0.0,9415.0,0.0,-830.9,1133.9,OK（0.0s）
