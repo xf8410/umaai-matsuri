@@ -1,0 +1,43 @@
+name: Dictus single pilot
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/dictus-single-pilot.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  sync:
+    if: github.repository == 'xf8410/umaai-matsuri'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions: {contents: write}
+    outputs:
+      sha: ${{ steps.merge.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - id: merge
+        run: |
+          set -eu
+          git fetch https://github.com/umaai-project/umaai-matsuri.git refs/heads/main
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com merge --no-edit FETCH_HEAD
+          git push origin HEAD:refs/heads/main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  pilot:
+    needs: sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: {contents: read}
+    env: {CARGO_BUILD_JOBS: '2', RAYON_NUM_THREADS: '1'}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - run: cargo build --locked --release -p matsuri-tools --bin bench
+      - name: One handwritten game only
+        run: |
+          set -o pipefail
+          timeout 120s ./target/release/bench baseline --name b-ideal --trainer hand --games 1 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
