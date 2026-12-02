@@ -5,6 +5,9 @@ on:
     paths: ['.github/workflows/dictus-single-pilot.yml']
   workflow_dispatch:
 permissions: {}
+concurrency:
+  group: dictus-single-pilot
+  cancel-in-progress: false
 jobs:
   sync:
     if: github.repository == 'xf8410/umaai-matsuri'
@@ -27,7 +30,7 @@ jobs:
     needs: sync
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions: {contents: read}
+    permissions: {contents: read, actions: read}
     env: {CARGO_BUILD_JOBS: '2', RAYON_NUM_THREADS: '1'}
     steps:
       - uses: actions/checkout@v4
@@ -35,9 +38,45 @@ jobs:
           ref: ${{ needs.sync.outputs.sha }}
           submodules: recursive
           persist-credentials: false
+      - name: Recover original experiment step
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          mkdir -p export
+          if gh api repos/xf8410/umaai-matsuri/actions/jobs/143325272355/logs > "$RUNNER_TEMP/original.log"; then
+            awk '/##\[group\]Run .*pipefail/{p=1} p && /##\[endgroup\]/{body=1;next} body && /Post job cleanup/{exit} body {print}' "$RUNNER_TEMP/original.log" > export/original-46842138648.txt
+          fi
       - uses: dtolnay/rust-toolchain@1.99.0
       - run: cargo build --locked --release -p matsuri-tools --bin bench
       - name: One handwritten game only
         run: |
           set -o pipefail
-          timeout 120s ./target/release/bench baseline --name b-ideal --trainer hand --games 1 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          git rev-parse HEAD > export/revision.txt
+          git submodule status > export/submodule.txt
+          cp benchmark/baselines/b-ideal.json export/reference-config.json
+          echo 'bench baseline --name b-ideal --trainer hand --games 1' > export/command.txt
+          set +e
+          timeout 120s ./target/release/bench baseline --name b-ideal --trainer hand --games 1 2>&1 | tee export/bench.txt
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > export/exit-code.txt
+          cat export/bench.txt >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: dictus-results, path: export/, if-no-files-found: error}
+  archive:
+    needs: pilot
+    if: always() && needs.pilot.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: main}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dictus-results
+          path: results/dictus/${{ github.run_id }}-${{ github.run_attempt }}
+      - run: |
+          git add -- results/dictus/
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Archive Dictus pilot $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+          git push origin HEAD:main
