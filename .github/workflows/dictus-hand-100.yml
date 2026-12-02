@@ -1,0 +1,63 @@
+name: Dictus hand 100
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/dictus-hand-100.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  simulate:
+    if: github.repository == 'xf8410/umaai-matsuri'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: {contents: read}
+    env: {CARGO_BUILD_JOBS: '2', RAYON_NUM_THREADS: '1'}
+    steps:
+      - uses: actions/checkout@v4
+        with: {submodules: recursive, persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - run: cargo build --locked --release -p matsuri-tools --bin bench
+      - name: Run 100 sequential games and preserve every row
+        shell: python
+        run: |
+          import csv, io, json, os, pathlib, statistics, subprocess
+          p=pathlib.Path('benchmark/baselines/b-ideal.json'); baseline=p.read_text(); cfg=json.loads(baseline)
+          rec=next(r for r in cfg['records'] if r['trainer']=='handwritten')
+          out=pathlib.Path('export'); out.mkdir(); (out/'reference.json').write_text(baseline)
+          scores=[]
+          with (out/'games.csv').open('w') as f, (out/'raw.txt').open('w') as raw:
+              w=None
+              for seed in range(910200,910300):
+                  rec['seed0']=seed; p.write_text(json.dumps(cfg))
+                  cmd=['./target/release/bench','baseline','--name','b-ideal','--trainer','hand','--games','1']
+                  r=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=120)
+                  raw.write(f'# seed={seed} exit={r.returncode}\n'+r.stdout+'\n');raw.flush()
+                  lines=[s for s in r.stdout.splitlines() if s.startswith(('trainer,','handwritten,'))]
+                  rows=list(csv.DictReader(lines)); assert len(rows)==1 and rows[0]['games']=='1' and rows[0]['search_n']=='0',(seed,r.stdout)
+                  row=rows[0]; score=float(row['score_mean']); assert score>0
+                  if r.returncode and not any(x in row['verdict'].upper() for x in ('FAIL','DRIFT','超','偏')): raise RuntimeError(r.stdout)
+                  if w is None: w=csv.DictWriter(f,fieldnames=['seed','bench_exit',*row]);w.writeheader()
+                  w.writerow(dict(seed=seed,bench_exit=r.returncode,**row)); f.flush();scores.append((seed,score))
+          p.write_text(baseline); vals=sorted(v for _,v in scores)
+          report=dict(revision=os.environ['GITHUB_SHA'],trainer='handwritten',case='b-ideal',games=len(vals),seed_first=910200,seed_last=910299,mean=statistics.mean(vals),sd=statistics.stdev(vals),median=statistics.median(vals),p90_nearest_rank=vals[89],min=vals[0],max=vals[-1],best_seeds=[s for s,v in scores if v==vals[-1]],ge95000=sum(v>=95000 for v in vals),ge100000=sum(v>=100000 for v in vals))
+          (out/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: dictus-hand-100, path: export/, if-no-files-found: error}
+  archive:
+    needs: simulate
+    if: always() && needs.simulate.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: main}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dictus-hand-100
+          path: results/dictus/${{ github.run_id }}-${{ github.run_attempt }}
+      - run: |
+          git add -- results/dictus/
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Archive Dictus 100-game run $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+          git push origin HEAD:main
