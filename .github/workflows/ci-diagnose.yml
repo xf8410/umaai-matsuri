@@ -1,0 +1,82 @@
+# 诊断本分支 CI 为何红：跑与 ci.yml 相同的 fmt / check / clippy / test，把输出截成文件回写分支
+name: CI Diagnose
+
+on:
+  push:
+    branches: [workbench/darc-stage1-20261203]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  diag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          show-progress: false
+
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: rustfmt, clippy
+
+      - name: fmt
+        id: fmt
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p experiments/ci-dig
+          { for p in matsuri-core matsuri-sim matsuri-ai matsuri-cli matsuri-tools matsuri-launcher; do
+              echo "===== fmt $p"
+              cargo fmt -p "$p" -- --check 2>&1 || echo "FMT_FAIL $p"
+            done; } | head -c 200000 > experiments/ci-dig/fmt.txt
+          grep -q FMT_FAIL experiments/ci-dig/fmt.txt && echo "failed=true" >> "$GITHUB_OUTPUT" || true
+
+      - name: check
+        id: check
+        shell: bash
+        continue-on-error: true
+        run: |
+          cargo check --workspace --all-targets 2>&1 | grep -v '^\s*Compiling\|^\s*Checking\|^\s*Downloaded\|^\s*Downloading' | head -c 200000 > experiments/ci-dig/check.txt
+          true
+
+      - name: clippy
+        id: clippy
+        shell: bash
+        continue-on-error: true
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings 2>&1 | tail -c 200000 > experiments/ci-dig/clippy.txt
+          true
+
+      - name: test
+        id: test
+        shell: bash
+        continue-on-error: true
+        run: |
+          cargo test --workspace --release --offline 2>&1 | tail -c 200000 > experiments/ci-dig/test.txt
+          true
+
+      - name: 头 40 行摘要
+        if: always()
+        shell: bash
+        run: |
+          for f in experiments/ci-dig/*.txt; do
+            echo "===== $f" >> "$GITHUB_STEP_SUMMARY"
+            head -40 "$f" >> "$GITHUB_STEP_SUMMARY" || true
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: 回写诊断
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name dsh-bot
+          git config user.email dsh-bot@users.noreply.github.com
+          git add experiments/ci-dig
+          git commit -m "chore(ci): 诊断输出" || { echo "无变化"; exit 0; }
+          git push
