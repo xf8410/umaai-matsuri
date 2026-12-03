@@ -1,7 +1,0 @@
-[1m[92m    Checking[0m matsuri-core v0.2.0 (/home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-core)
-[1m[92m    Checking[0m matsuri-sim v0.2.0 (/home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-sim)
-[1m[92m    Checking[0m matsuri-launcher v0.2.0 (/home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-launcher)
-[1m[92m    Checking[0m matsuri-ai v0.2.0 (/home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-ai)
-[1m[92m    Checking[0m matsuri-tools v0.2.0 (/home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-tools)
-[1m[92m    Checking[0m matsuri-cli v0.2.0 (/home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-cli)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 4.11s
