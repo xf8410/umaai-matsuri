@@ -43,6 +43,16 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     batch.push(92, vec![Some(102.), Some(115.)])?;
     let data = batch.complete();
     let rows: Vec<_> = data.iter().map(Vec::as_slice).collect();
-    println!("{:?}", rank(&rows, c, State { z: Some(1.), ..State::default() })?);
+    println!(
+        "{:?}",
+        rank(
+            &rows,
+            c,
+            State {
+                z: Some(1.),
+                ..State::default()
+            }
+        )?
+    );
     Ok(())
 }

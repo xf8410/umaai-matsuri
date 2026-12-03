@@ -17,7 +17,14 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { alpha: 0.15, max: 0.6, k: 2., z0: 1., delta: 200., mu: 8. }
+        Self {
+            alpha: 0.15,
+            max: 0.6,
+            k: 2.,
+            z0: 1.,
+            delta: 200.,
+            mu: 8.,
+        }
     }
 }
 
@@ -51,7 +58,9 @@ pub struct State {
 /// 动态 λ：z 必须来自同分制的 `(Vref−turn_mean)/turn_sd`；缺标准差/非正/首回合无基线传 `None`。
 pub fn lambda(c: Config, s: State) -> Result<f64> {
     c.check()?;
-    let Some(z) = s.z.filter(|v| v.is_finite()) else { return Ok(0.) };
+    let Some(z) = s.z.filter(|v| v.is_finite()) else {
+        return Ok(0.);
+    };
     let tight = |p: Option<(u16, u16)>| {
         p.is_some_and(|(turns, need)| need > 0 && turns <= need.saturating_add(1))
     };
@@ -117,7 +126,11 @@ mod tests {
 
     #[test]
     fn guard() {
-        let a = Stats { mean: 100., median: 100., tail: 500. };
+        let a = Stats {
+            mean: 100.,
+            median: 100.,
+            tail: 500.,
+        };
         assert_eq!(objective(a, 400., Config::default(), 0.5), -500.);
     }
 
@@ -140,7 +153,11 @@ mod tests {
 
     #[test]
     fn safety() {
-        let s = State { z: Some(1000.), races: Some((3, 2)), ..State::default() };
+        let s = State {
+            z: Some(1000.),
+            races: Some((3, 2)),
+            ..State::default()
+        };
         assert_eq!(lambda(Config::default(), s).unwrap(), 0.);
     }
 

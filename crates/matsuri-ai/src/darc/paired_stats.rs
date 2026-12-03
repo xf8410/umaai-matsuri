@@ -18,14 +18,20 @@ impl Batch {
         if actions == 0 {
             Err("no actions")
         } else {
-            Ok(Self { n: actions, rows: BTreeMap::new() })
+            Ok(Self {
+                n: actions,
+                rows: BTreeMap::new(),
+            })
         }
     }
 
     pub fn push(&mut self, seed: u64, row: Vec<Option<f64>>) -> Result<()> {
         if row.len() != self.n
             || self.rows.contains_key(&seed)
-            || row.iter().flatten().any(|v| !v.is_finite() || v.abs() > 1e12)
+            || row
+                .iter()
+                .flatten()
+                .any(|v| !v.is_finite() || v.abs() > 1e12)
         {
             return Err("invalid CRN row");
         }
@@ -59,11 +65,18 @@ pub fn rank(rows: &[&[f64]], c: Config, state: State) -> Result<Vec<Ranked>> {
     let ss = (0..n)
         .map(|i| stats(rows.iter().map(|r| r[i]).collect(), c.alpha))
         .collect::<Result<Vec<_>>>()?;
-    let best = ss.iter().map(|s| s.median).fold(f64::NEG_INFINITY, f64::max);
+    let best = ss
+        .iter()
+        .map(|s| s.median)
+        .fold(f64::NEG_INFINITY, f64::max);
     let mut out: Vec<_> = ss
         .into_iter()
         .enumerate()
-        .map(|(id, s)| Ranked { id, s, j: objective(s, best, c, l) })
+        .map(|(id, s)| Ranked {
+            id,
+            s,
+            j: objective(s, best, c, l),
+        })
         .collect();
     if out.iter().any(|a| !a.j.is_finite()) {
         return Err("objective overflow");
@@ -92,14 +105,18 @@ pub fn paired_ci(
     let mut rng = StdRng::seed_from_u64(seed);
     let mut d: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::with_capacity(reps));
     for _ in 0..reps {
-        let r: Vec<_> = (0..rows.len()).map(|_| rows[rng.random_range(0..rows.len())]).collect();
+        let r: Vec<_> = (0..rows.len())
+            .map(|_| rows[rng.random_range(0..rows.len())])
+            .collect();
         let mut v = rank(&r, c, s)?;
         v.sort_by_key(|x| x.id);
         let (x, y) = (&v[a], &v[b]);
-        for (col, val) in d
-            .iter_mut()
-            .zip([x.s.mean - y.s.mean, x.s.median - y.s.median, x.s.tail - y.s.tail, x.j - y.j])
-        {
+        for (col, val) in d.iter_mut().zip([
+            x.s.mean - y.s.mean,
+            x.s.median - y.s.median,
+            x.s.tail - y.s.tail,
+            x.j - y.j,
+        ]) {
             if !val.is_finite() {
                 return Err("contrast overflow");
             }
