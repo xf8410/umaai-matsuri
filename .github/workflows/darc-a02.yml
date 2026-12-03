@@ -1,19 +1,123 @@
 name: D-ARC A0 A2
+
 on:
   workflow_dispatch:
     inputs:
-      pairs: {description: "4 = diagnostic pilot", required: true, default: "4"}
-      seed0: {description: "First game seed", required: true, default: "41000000"}
-      search_n: {description: "Rollouts per candidate", required: true, default: "1024"}
+      pairs:
+        description: "总 pair 数；每片必须分到 8 的倍数，4-pair pilot 不满足此约束"
+        required: true
+        default: "8"
+      shards:
+        description: "每档 lambda 的并行分片数，1..20"
+        required: true
+        type: string
+        default: "1"
+      seed0:
+        description: "First game seed"
+        required: true
+        default: "41000000"
+      search_n:
+        description: "Rollouts per candidate"
+        required: true
+        default: "1024"
+      umas:
+        description: "逗号分隔的马娘 ID；留空使用默认六马娘"
+        type: string
+        required: false
+        default: "105902"
+      lambda_max:
+        description: "单值或逗号分隔的数值；三档扫描填 0.15,0.20,0.25"
+        type: string
+        required: false
+        default: "0.4"
+
 permissions: {contents: read, actions: read}
-jobs:
+
+defaults:
   run:
+    shell: bash
+
+env:
+  PAIRS: ${{ inputs.pairs }}
+  SHARDS: ${{ inputs.shards }}
+  SEED0: ${{ inputs.seed0 }}
+  N: ${{ inputs.search_n }}
+  UMAS: ${{ inputs.umas }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Prepare
+        id: plan
+        env:
+          LM_INPUT: ${{ inputs.lambda_max || '0.4' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from decimal import Decimal
+
+          env = os.environ
+
+          def fail(message):
+              raise SystemExit(f"::error::{message}")
+
+          def positive(name):
+              if not re.fullmatch(r"[1-9][0-9]*", env[name]):
+                  fail(f"{name} must be a positive decimal integer")
+              return int(env[name])
+
+          pairs = positive("PAIRS")
+          shards = positive("SHARDS")
+          seed0 = positive("SEED0")
+          positive("N")
+          if shards > 20:
+              fail("shards must be in 1..20")
+          if pairs % shards:
+              fail(f"pairs ({pairs}) must be divisible by shards ({shards})")
+          per = pairs // shards
+          if per % 8:
+              fail(f"pairs/shards = {per}; each shard needs a multiple of 8 pairs")
+          if seed0 + pairs - 1 > 2**63 - 1:
+              fail("last seed exceeds Bash signed integer range")
+          if env["UMAS"] and not re.fullmatch(r"[0-9]+(?:,[0-9]+)*", env["UMAS"]):
+              fail("umas must be empty or a comma-separated list of numeric IDs")
+
+          levels = []
+          for token in env["LM_INPUT"].split(","):
+              token = token.strip()
+              if not re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", token):
+                  fail("lambda_max must contain comma-separated decimal numbers")
+              value = format(Decimal(token), "f")
+              if "." in value:
+                  value = value.rstrip("0").rstrip(".")
+              value = "0" if value == "-0" else value
+              if value in levels:
+                  fail(f"duplicate lambda_max: {value}")
+              levels.append(value)
+          if len(levels) * shards > 256:
+              fail("lambda count times shards exceeds the 256-job matrix limit")
+
+          matrix = {"lambda_max": levels, "shard": list(range(shards))}
+          with open(env["GITHUB_OUTPUT"], "a") as output:
+              print("matrix=" + json.dumps(matrix, separators=(",", ":")), file=output)
+          PY
+
+  run:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     env:
-      P: ${{ inputs.pairs }}
-      S: ${{ inputs.seed0 }}
-      N: ${{ inputs.search_n }}
+      K: ${{ matrix.shard }}
+      LAMBDA_MAX: ${{ matrix.lambda_max }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -21,49 +125,201 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: Prepare
-        shell: bash
+
+      - name: Prepare shard
+        id: paths
         run: |
           set -euo pipefail
-          for x in "$P" "$S" "$N"; do [[ $x =~ ^[1-9][0-9]*$ ]]; done
-          test "$(nproc)" -ge 4
-          d="benchmark/_local/darc/$GITHUB_SHA/$S-$P-$N"
-          echo "D=$d" >> "$GITHUB_ENV"
+          p=$((PAIRS / SHARDS))
+          s=$((SEED0 + K * p))
+          suffix="${UMAS:+-umas-$UMAS}-lm-${LAMBDA_MAX//./p}"
+          base="benchmark/_local/darc/$GITHUB_SHA/$s-$p-$N"
+          legacy="$base$suffix"
+          d="$legacy-sh$K"
           mkdir -p "$d/sync"
-          if (( GITHUB_RUN_ATTEMPT > 1 )); then
-            gh run download "$GITHUB_RUN_ID" -n "darc-$((GITHUB_RUN_ATTEMPT-1))" -D "$RUNNER_TEMP/prev"
-            cp "$RUNNER_TEMP/prev/games.csv" "$d/sync/games.csv"
-          fi
+          # darc_run.sh may reconstruct the original path from its positional arguments.
+          ln -sT "$(basename "$d")" "$legacy"
+          {
+            echo "P=$p"
+            echo "S=$s"
+            echo "D=$d"
+            echo "DARC_SUFFIX=$suffix-sh$K"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore shard checkpoint
+        if: ${{ github.run_attempt != '1' }}
+        run: |
+          set -euo pipefail
+          key="-sh$K-lm-$LAMBDA_MAX"
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts"
+          names=$(gh api --paginate "$endpoint?per_page=100" \
+            --jq '.artifacts[] | select(.expired == false) | .name')
+          for ((a=GITHUB_RUN_ATTEMPT-1; a>=1; a--)); do
+            name="darc-$a$key"
+            if grep -Fxq "$name" <<< "$names"; then
+              prev="$RUNNER_TEMP/prev"
+              gh run download "$GITHUB_RUN_ID" -n "$name" -D "$prev"
+              cp "$prev/games.csv" "$D/sync/games.csv"
+              break
+            fi
+          done
+
+      - name: Build and test
+        run: |
+          set -euo pipefail
+          test "$(nproc)" -ge 4
           python -m pip install 'numpy==2.2.6' 'tomli-w==1.2.0'
           python -m unittest discover -s scripts -p test_darc_bounds.py
           cargo build --locked --release -p matsuri-tools --bin bench
+
       - name: Paired games
-        shell: bash
+        id: games
         run: |
           set -euo pipefail
           if [[ $P == 4 ]]; then export MATSURI_DARC_AUDIT=1; fi
-          bash scripts/darc_run.sh "$P" "$S" "$N" 240
+          bash scripts/darc_run.sh "$P" "$S" "$N" 240 "$UMAS" "$LAMBDA_MAX"
+          test -s "$D/out/games.csv"
           jq -e --argjson p "$P" '.speed.n == $p' "$D/out/summary.json" >/dev/null
-          if [[ $P != 4 ]]; then
-            python scripts/darc_bounds.py "$D/out/games.csv" "$S" "$P" > "$D/out/bounds.json"
-          fi
-      - name: Summary
-        if: always()
-        shell: bash
+
+      - name: Stage result or checkpoint
+        id: stage
+        if: ${{ always() && steps.paths.outcome == 'success' }}
+        env:
+          GAME_STATUS: ${{ steps.games.outcome }}
         run: |
-          echo "SHA=$GITHUB_SHA; seed=$S; planned pairs=$P; search_n=$N" >> "$GITHUB_STEP_SUMMARY"
-          for f in "$D/out/summary.json" "$D/out/bounds.json"; do
-            if [[ -s $f ]]; then
-              printf '\n```json\n' >> "$GITHUB_STEP_SUMMARY"
-              cat "$f" >> "$GITHUB_STEP_SUMMARY"
-              printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
-            fi
-          done
+          set -euo pipefail
+          dest="$RUNNER_TEMP/shard-result"
+          mkdir -p "$dest"
+          if [[ $GAME_STATUS == success ]]; then
+            cp "$D/out/games.csv" "$D/out/summary.json" "$dest/"
+          elif [[ -s $D/sync/games.csv ]]; then
+            cp "$D/sync/games.csv" "$dest/"
+          elif [[ -s $D/out/games.csv ]]; then
+            cp "$D/out/games.csv" "$dest/"
+          else
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.stage.outputs.ready == 'true' }}
         with:
-          name: darc-${{ github.run_attempt }}
-          path: |
-            ${{ env.D }}/out/games.csv
-            ${{ env.D }}/out/summary.json
-            ${{ env.D }}/out/bounds.json
+          name: darc-${{ github.run_attempt }}-sh${{ matrix.shard }}-lm-${{ matrix.lambda_max }}
+          path: ${{ runner.temp }}/shard-result/
+          if-no-files-found: error
+
+  merge:
+    needs: [prepare, run]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      PLAN: ${{ needs.prepare.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {submodules: recursive}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install 'numpy==2.2.6' 'tomli-w==1.2.0'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: darc-*-sh*-lm-*
+          path: ${{ runner.temp }}/shard-input/
+          merge-multiple: false
+
+      - name: Merge and validate each lambda
+        run: |
+          python - <<'PY'
+          import csv
+          import json
+          import os
+          import shutil
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          env = os.environ
+          plan = json.loads(env["PLAN"])
+          start, pairs = int(env["SEED0"]), int(env["PAIRS"])
+          per = pairs // len(plan["shard"])
+          attempt = int(env["GITHUB_RUN_ATTEMPT"])
+          root = Path(env["RUNNER_TEMP"])
+          inputs = root / "shard-input"
+          output = root / "merged"
+          summary = Path(env["GITHUB_STEP_SUMMARY"])
+
+          def fail(message):
+              raise SystemExit(f"::error::{message}")
+
+          def source(k, lm):
+              # Failed-jobs-only reruns can leave successful siblings on older attempts.
+              for a in range(attempt, 0, -1):
+                  path = inputs / f"darc-{a}-sh{k}-lm-{lm}"
+                  if path.exists():
+                      if not (path / "summary.json").is_file():
+                          fail(f"{path.name} is only a checkpoint")
+                      return path
+              fail(f"missing artifact for shard {k}, lambda {lm}")
+
+          for lm in plan["lambda_max"]:
+              dest = output / f"lm-{lm}"
+              summaries = dest / "summaries"
+              summaries.mkdir(parents=True)
+              rows = {}
+              fields = None
+              speeds = []
+              for k in plan["shard"]:
+                  path = source(k, lm)
+                  lo = start + k * per
+                  with (path / "games.csv").open(newline="", encoding="utf-8-sig") as f:
+                      reader = csv.DictReader(f)
+                      header = reader.fieldnames or []
+                      if not {"seed", "arm"} <= set(header) or len(header) != len(set(header)):
+                          fail(f"invalid games.csv header in {path.name}: {header}")
+                      if fields is None:
+                          fields = header
+                      elif header != fields:
+                          fail(f"games.csv header mismatch in {path.name}")
+                      for row in reader:
+                          if None in row or None in row.values() or not row["arm"].strip():
+                              fail(f"malformed CSV record in {path.name}, line {reader.line_num}")
+                          seed = int(row["seed"])
+                          if not lo <= seed < lo + per:
+                              fail(f"seed {seed} outside shard {k}: expected [{lo}, {lo + per})")
+                          key = (seed, row["arm"])
+                          if rows.setdefault(key, row) != row:
+                              fail(f"conflicting records for {key} at lambda {lm}")
+                  report = path / "summary.json"
+                  speed = json.loads(report.read_text())["speed"]
+                  if speed["n"] != per:
+                      fail(f"unexpected speed.n in {path.name}")
+                  speeds.append({"shard": k, "seed0": lo, "speed": speed})
+                  shutil.copyfile(report, summaries / f"sh{k}.json")
+
+              if len(rows) != 2 * pairs:
+                  fail(f"lambda {lm}: expected {2 * pairs} data rows, got {len(rows)}")
+              arms = {arm for _, arm in rows}
+              if len(arms) != 2:
+                  fail(f"lambda {lm}: expected exactly two arms, found {sorted(arms)}")
+              games = dest / "games.csv"
+              with games.open("w", newline="", encoding="utf-8") as f:
+                  writer = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
+                  writer.writeheader()
+                  for seed in range(start, start + pairs):
+                      for arm in sorted(arms):
+                          if (seed, arm) not in rows:
+                              fail(f"lambda {lm}: missing seed={seed}, arm={arm}")
+                          writer.writerow(rows[seed, arm])
+
+              bounds = dest / "bounds.json"
+              with bounds.open("w") as f:
+                  subprocess.run(
+                      [sys.executable, "scripts/darc_bounds.py", str(games),
+                       env["SEED0"], env["PAIRS"], env["UMAS"]],
+                      stdout=f, check=True,
+                  )
+              result = json.loads(bounds.read_text())
+              with summary.open("a") as f:
+                  print(f"## λ = {lm}\n", file=f)
+                  print(f"Seed `{start}`..`{start + pairs - 1}`, pairs `{pairs}`.\n", file=f)
+                  print("### Bounds\n\n

@@ -10,9 +10,10 @@ NAMES = ("P50", "Mean", "P90", "P95", "P99")
 LIMITS = {"P50": -100, "Mean": -100, "P95": 100, "P99": 0}
 
 
-def load(path, seed0, pairs):
+def load(path, seed0, pairs, uma_csv=None):
     decks = sc.ga.load_decks(Path("benchmark/decks/speed_build.csv"))
-    umas = sc.allowed_umas(list(map(int, sc.DEFAULT_UMAS.split(","))), list(decks))
+    ids = list(map(int, (uma_csv or sc.DEFAULT_UMAS).split(",")))
+    umas = sc.allowed_umas(ids, list(decks))
     period = len(umas) * 2 * len(sc.ga.SIRES)
     if not period or pairs < period or pairs % period:
         raise ValueError("正式块必须包含完整且均衡的场景周期")
@@ -56,5 +57,9 @@ def report(groups, b=50_000):
 
 
 if __name__ == "__main__":
-    path, seed, pairs = sys.argv[1:]
-    print(json.dumps(report(load(Path(path), int(seed), int(pairs))), indent=2))
+    path, seed, pairs, *rest = sys.argv[1:]
+    kwargs = {}
+    if rest:
+        umas, = rest
+        kwargs["uma_csv"] = umas
+    print(json.dumps(report(load(Path(path), int(seed), int(pairs), **kwargs)), indent=2))

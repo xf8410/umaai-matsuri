@@ -7,6 +7,12 @@ import tomli_w
 n = int(sys.argv[1])
 if n < 1:
     raise SystemExit("search_n must be positive")
+try:
+    lambda_max = float(sys.argv[2]) if len(sys.argv) > 2 else 0.4
+except ValueError:
+    raise SystemExit("lambda_max must be a number in [0, 1]")
+if not 0 <= lambda_max <= 1:
+    raise SystemExit("lambda_max must be in [0, 1]")
 data = Path("data")
 with (data / "matsuri_config.toml").open("rb") as f:
     base = tomllib.load(f)
@@ -18,7 +24,7 @@ for name, enabled in [("A0", False), ("A2", True)]:
     search.update(search_n=n, threads=1, train=True, advice=True, event=True,
                   pt_favor_rate=base["decks"]["default"]["trainer"]["pt_favor_rate"])
     search["darc"] = dict(base["search"]["darc"], enabled=enabled, alpha=0.15,
-                          lambda_max=0.4, k=3.0, z0=0.5, delta=200.0,
+                          lambda_max=lambda_max, k=3.0, z0=0.5, delta=200.0,
                           mu=8.0, min_history=3)
     (data / f"darc-{name}.toml").write_text(
         tomli_w.dumps(dict(base, search=search)), encoding="utf-8")
