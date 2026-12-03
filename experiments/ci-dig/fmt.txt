@@ -1,0 +1,151 @@
+===== fmt matsuri-core
+===== fmt matsuri-sim
+===== fmt matsuri-ai
+Diff in /home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-ai/src/darc/median_ucvar.rs:17:
+ 
+ impl Default for Config {
+     fn default() -> Self {
+-        Self { alpha: 0.15, max: 0.6, k: 2., z0: 1., delta: 200., mu: 8. }
++        Self {
++            alpha: 0.15,
++            max: 0.6,
++            k: 2.,
++            z0: 1.,
++            delta: 200.,
++            mu: 8.,
++        }
+     }
+ }
+ 
+Diff in /home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-ai/src/darc/median_ucvar.rs:51:
+ /// 动态 λ：z 必须来自同分制的 `(Vref−turn_mean)/turn_sd`；缺标准差/非正/首回合无基线传 `None`。
+ pub fn lambda(c: Config, s: State) -> Result<f64> {
+     c.check()?;
+-    let Some(z) = s.z.filter(|v| v.is_finite()) else { return Ok(0.) };
++    let Some(z) = s.z.filter(|v| v.is_finite()) else {
++        return Ok(0.);
++    };
+     let tight = |p: Option<(u16, u16)>| {
+         p.is_some_and(|(turns, need)| need > 0 && turns <= need.saturating_add(1))
+     };
+Diff in /home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-ai/src/darc/median_ucvar.rs:117:
+ 
+     #[test]
+     fn guard() {
+-        let a = Stats { mean: 100., median: 100., tail: 500. };
++        let a = Stats {
++            mean: 100.,
++            median: 100.,
++            tail: 500.,
++        };
+         assert_eq!(objective(a, 400., Config::default(), 0.5), -500.);
+     }
+ 
+Diff in /home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-ai/src/darc/median_ucvar.rs:140:
+ 
+     #[test]
+     fn safety() {
+-        let s = State { z: Some(1000.), races: Some((3, 2)), ..State::default() };
++        let s = State {
++            z: Some(1000.),
++            races: Some((3, 2)),
++            ..State::default()
++        };
+         assert_eq!(lambda(Config::default(), s).unwrap(), 0.);
+     }
+ 
+Diff in /home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-ai/src/darc/paired_stats.rs:18:
+         if actions == 0 {
+             Err("no actions")
+         } else {
+-            Ok(Self { n: actions, rows: BTreeMap::new() })
++            Ok(Self {
++                n: actions,
++                rows: BTreeMap::new(),
++            })
+         }
+     }
+ 
+Diff in /home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-ai/src/darc/paired_stats.rs:25:
+     pub fn push(&mut self, seed: u64, row: Vec<Option<f64>>) -> Result<()> {
+         if row.len() != self.n
+             || self.rows.contains_key(&seed)
+-            || row.iter().flatten().any(|v| !v.is_finite() || v.abs() > 1e12)
++            || row
++                .iter()
++                .flatten()
++                .any(|v| !v.is_finite() || v.abs() > 1e12)
+         {
+             return Err("invalid CRN row");
+         }
+Diff in /home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-ai/src/darc/paired_stats.rs:59:
+     let ss = (0..n)
+         .map(|i| stats(rows.iter().map(|r| r[i]).collect(), c.alpha))
+         .collect::<Result<Vec<_>>>()?;
+-    let best = ss.iter().map(|s| s.median).fold(f64::NEG_INFINITY, f64::max);
++    let best = ss
++        .iter()
++        .map(|s| s.median)
++        .fold(f64::NEG_INFINITY, f64::max);
+     let mut out: Vec<_> = ss
+         .into_iter()
+         .enumerate()
+Diff in /home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-ai/src/darc/paired_stats.rs:66:
+-        .map(|(id, s)| Ranked { id, s, j: objective(s, best, c, l) })
++        .map(|(id, s)| Ranked {
++            id,
++            s,
++            j: objective(s, best, c, l),
++        })
+         .collect();
+     if out.iter().any(|a| !a.j.is_finite()) {
+         return Err("objective overflow");
+Diff in /home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-ai/src/darc/paired_stats.rs:92:
+     let mut rng = StdRng::seed_from_u64(seed);
+     let mut d: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::with_capacity(reps));
+     for _ in 0..reps {
+-        let r: Vec<_> = (0..rows.len()).map(|_| rows[rng.random_range(0..rows.len())]).collect();
++        let r: Vec<_> = (0..rows.len())
++            .map(|_| rows[rng.random_range(0..rows.len())])
++            .collect();
+         let mut v = rank(&r, c, s)?;
+         v.sort_by_key(|x| x.id);
+         let (x, y) = (&v[a], &v[b]);
+Diff in /home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-ai/src/darc/paired_stats.rs:99:
+-        for (col, val) in d
+-            .iter_mut()
+-            .zip([x.s.mean - y.s.mean, x.s.median - y.s.median, x.s.tail - y.s.tail, x.j - y.j])
+-        {
++        for (col, val) in d.iter_mut().zip([
++            x.s.mean - y.s.mean,
++            x.s.median - y.s.median,
++            x.s.tail - y.s.tail,
++            x.j - y.j,
++        ]) {
+             if !val.is_finite() {
+                 return Err("contrast overflow");
+             }
+FMT_FAIL matsuri-ai
+===== fmt matsuri-cli
+Diff in /home/runner/work/umaai-matsuri/umaai-matsuri/crates/matsuri-cli/examples/darc_rank.rs:43:
+     batch.push(92, vec![Some(102.), Some(115.)])?;
+     let data = batch.complete();
+     let rows: Vec<_> = data.iter().map(Vec::as_slice).collect();
+-    println!("{:?}", rank(&rows, c, State { z: Some(1.), ..State::default() })?);
++    println!(
++        "{:?}",
++        rank(
++            &rows,
++            c,
++            State {
++                z: Some(1.),
++                ..State::default()
++            }
++        )?
++    );
+     Ok(())
+ }
+ 
+FMT_FAIL matsuri-cli
+===== fmt matsuri-tools
+===== fmt matsuri-launcher
