@@ -1,0 +1,243 @@
+# 晚盘主动作搜索预算减半检验（GPT-6.2-astra 设计，代码内嵌）
+# 判读：根均差 mean − 2.04·SE > −25 → 允许晚盘减半；否则否决。
+name: Late Half Budget
+
+on:
+  push:
+    branches: [workbench/darc-stage1-20261203]
+  workflow_dispatch:
+    inputs:
+      games:
+        default: "32"
+      n:
+        default: "32"
+      eval_n:
+        default: "128"
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      G: ${{ inputs.games || '32' }}
+      N: ${{ inputs.n || '32' }}
+      E: ${{ inputs.eval_n || '128' }}
+      UP_SHA: ffea05976894fd3443f7316050ee7132494b3b1e
+      NEXT_SHA: 16c7c235c2d0b599bde5ecc50f3d619151f00620
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          show-progress: false
+
+      - uses: dtolnay/rust-toolchain@1.99.0
+
+      - name: 拉上游并钉死提交
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --quiet https://github.com/umaai-project/umaai-matsuri.git up
+          git -C up checkout --quiet "$UP_SHA"
+          git -C up submodule update --init --recursive --quiet
+          test "$(git -C up rev-parse HEAD)" = "$UP_SHA"
+          test "$(git -C up/umaai_next rev-parse HEAD)" = "$NEXT_SHA"
+
+      - name: 落地 late_half
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d up/crates/matsuri-tools/src/bin
+          cat > up/crates/matsuri-tools/src/bin/late_half.rs <<'RSEOF'
+          use std::{env, path::Path, sync::{Arc, Mutex}};
+
+          use anyhow::{Context, Result, anyhow, bail, ensure};
+          use matsuri_core::{
+              MatsuriConfig, MatsuriData, MatsuriGame, MatsuriTrainer,
+              build_game_with_aptitude, game::Action,
+          };
+          use matsuri_tools::stat::paired_diff;
+          use rand::{SeedableRng, rngs::StdRng};
+          use umaai_core::{Data, gamedata::{EventChoice, EventData}};
+          use umasim::{
+              game::{Game, Trainer},
+              search::{FlatSearch, NoTerminal, SearchConfig, SearchOutput},
+          };
+
+          struct Capture {
+              hand: MatsuriTrainer,
+              root: Mutex<Option<(MatsuriGame, Vec<Action>)>>,
+          }
+
+          impl Trainer<MatsuriGame> for Capture {
+              fn select_action(&self, g: &MatsuriGame, a: &[Action], rng: &mut StdRng) -> Result<usize> {
+                  if g.turn() >= 50 && a.len() >= 2 && a.iter().any(|x| matches!(x, Action::Train(_))) {
+                      let mut slot = self.root.lock().map_err(|_| anyhow!("root lock poisoned"))?;
+                      slot.get_or_insert_with(|| (g.clone(), a.to_vec()));
+                  }
+                  self.hand.select_action(g, a, rng)
+              }
+
+              fn select_choice(&self, g: &MatsuriGame, c: &[Vec<EventChoice>], r: &mut StdRng) -> Result<usize> {
+                  self.hand.select_choice(g, c, r)
+              }
+
+              fn select_event_choice(
+                  &self, g: &MatsuriGame, e: &EventData, c: &[Vec<EventChoice>], r: &mut StdRng,
+              ) -> Result<usize> {
+                  self.hand.select_event_choice(g, e, c, r)
+              }
+          }
+
+          fn search(
+              g: &MatsuriGame, a: &[Action], c: &MatsuriConfig, cfg: SearchConfig, seed: u64,
+          ) -> Result<SearchOutput<Action>> {
+              let mut rng = StdRng::seed_from_u64(seed);
+              FlatSearch::<MatsuriGame>::new(cfg)
+                  .with_rollout_trainer(MatsuriTrainer::new(c.clone()))
+                  .with_parallel(true)
+                  .search::<NoTerminal, _>(g, a, &mut rng, |_| NoTerminal)
+          }
+
+          fn main() -> Result<()> {
+              umaai_core::diag::set_enabled(false);
+              let (mut games, mut n, mut eval, mut seed) = (32usize, 32usize, 128usize, 61444u64);
+              let mut args = env::args().skip(1);
+              while let Some(key) = args.next() {
+                  let v = args.next().with_context(|| format!("missing value for {key}"))?;
+                  match key.as_str() {
+                      "--games" => games = v.parse().context("invalid --games")?,
+                      "--n" => n = v.parse().context("invalid --n")?,
+                      "--eval-n" => eval = v.parse().context("invalid --eval-n")?,
+                      "--seed" => seed = v.parse().context("invalid --seed")?,
+                      _ => bail!("unknown flag: {key}"),
+                  }
+              }
+              ensure!((2..=512).contains(&games), "--games must be 2 through 512");
+              ensure!((2..=4096).contains(&n) && n % 2 == 0, "--n must be even, 2 through 4096");
+              ensure!((2..=4096).contains(&eval), "--eval-n must be 2 through 4096");
+              let half = n / 2;
+              let cap = 200_000usize;
+              ensure!(games * (32 * (n + half) + 2 * eval) <= cap, "worst-case budget exceeds {cap}");
+
+              let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                  .parent().and_then(Path::parent).context("missing workspace root")?;
+              let dir = root.join("data");
+              Data::init(&dir)?;
+              let engine = umaai::Config::load_with_overlay_file(&dir, ".")?;
+              let data = Arc::new(MatsuriData::load(&dir)?);
+              let config = MatsuriConfig::load_with_overlay_file(&dir, ".")?
+                  .for_deck(matsuri_core::deck_comp(&engine.sim.cards)?);
+              let mut base = engine.search.clone();
+              ensure!(base.max_depth == 0, "experiment requires terminal rollouts");
+              base.pt_favor_rate = config.search.pt_favor_rate.unwrap_or(config.deck.trainer.pt_favor_rate);
+              base.record_ordered_rollouts = false;
+
+              let mut zeros: Vec<Option<f64>> = Vec::with_capacity(games);
+              let mut deltas: Vec<Option<f64>> = Vec::with_capacity(games);
+              let (mut spent, mut changed) = (0usize, 0usize);
+              println!("kind,root_seed,turn,candidates,full_idx,half_idx,eval_pairs,delta_half_minus_full,rollout_budget");
+              for i in 0..games {
+                  let s = seed.wrapping_add(i as u64);
+                  let capture = Capture {
+                      hand: MatsuriTrainer::new(config.clone()),
+                      root: Mutex::new(None),
+                  };
+                  let mut game = build_game_with_aptitude(&engine, &config, data.clone())?;
+                  game.set_rule_master(s);
+                  let mut rng = StdRng::seed_from_u64(s);
+                  loop {
+                      game.run_stage(&capture, &mut rng)?;
+                      if capture.root.lock().map_err(|_| anyhow!("root lock poisoned"))?.is_some() {
+                          break;
+                      }
+                      ensure!(game.next(), "seed {s}: no eligible late root");
+                  }
+                  let (g, actions) = capture.root.into_inner()
+                      .map_err(|_| anyhow!("root lock poisoned"))?.context("missing captured root")?;
+                  let k = actions.len();
+                  ensure!(k <= 32, "seed {s}: {k} candidates exceed budget assumption");
+                  let pick_seed = s ^ 0xe82d_71a9_356c_04bf;
+                  let pick = |budget: usize| -> Result<usize> {
+                      let out = search(&g, &actions, &config, base.clone().with_search_n(budget), pick_seed)?;
+                      ensure!(out.action_results.len() == k && out.best_action_idx < k, "invalid search output");
+                      ensure!(out.action_results.iter().all(|a| a.count() > 0), "unsampled action");
+                      Ok(out.best_action_idx)
+                  };
+                  let full = pick(n)?;
+                  let small = pick(half)?;
+                  let mut cost = k * (n + half);
+                  let (pairs, delta) = if full == small {
+                      (0usize, 0.0f64)
+                  } else {
+                      changed += 1;
+                      cost += 2 * eval;
+                      let mut cfg = base.clone().with_search_n(eval);
+                      cfg.use_ucb = false;
+                      cfg.radical_factor_max = 0.0;
+                      cfg.pt_favor_rate = 1.0;
+                      cfg.record_ordered_rollouts = true;
+                      let both = [actions[full].clone(), actions[small].clone()];
+                      let out = search(&g, &both, &config, cfg, s ^ 0x374b_c126_9efa_508d)?;
+                      let rows = out.ordered_rollouts.context("missing ordered evaluation")?.per_candidate;
+                      ensure!(rows.len() == 2, "expected two evaluation arms");
+                      let p = paired_diff(&rows[0], &rows[1]).context("insufficient evaluation pairs")?;
+                      ensure!(p.n as usize == eval && p.mean.is_finite(), "seed {s}: incomplete evaluation");
+                      (eval, p.mean)
+                  };
+                  spent += cost;
+                  zeros.push(Some(0.0));
+                  deltas.push(Some(delta));
+                  println!("root,{s},{},{k},{full},{small},{pairs},{delta:.6},{cost}", g.turn());
+              }
+              let p = paired_diff(&zeros, &deltas).context("missing root-level estimate")?;
+              ensure!(p.se.is_finite() && p.mean.is_finite(), "non-finite root-level estimate");
+              let (lo, hi) = (p.mean - 2.04 * p.se, p.mean + 2.04 * p.se);
+              let decision = if lo > -25.0 { "PASS" } else { "REJECT" };
+              println!("summary,{spent},{games},{changed},{:.6},{lo:.6},{hi:.6},{decision}", p.mean);
+              Ok(())
+          }
+          RSEOF
+          python3 - <<'PY'
+          p = "up/crates/matsuri-tools/Cargo.toml"
+          s = open(p, encoding="utf-8").read()
+          assert "late_half" not in s
+          s += "\n[[bin]]\nname = \"late_half\"\npath = \"src/bin/late_half.rs\"\n"
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
+      - name: 编译
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd up
+          cargo build --locked --release -q -p matsuri-tools --bin late_half
+
+      - name: 跑实验
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd up
+          RAYON_NUM_THREADS="$(nproc)" ./target/release/late_half \
+            --games "$G" --n "$N" --eval-n "$E" --seed 61444 | tee late.csv
+          tail -3 late.csv
+
+      - name: 回写结果并清掉首版 ab.csv
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -s up/late.csv ]] && { mkdir -p experiments/late-half; cp up/late.csv experiments/late-half/late.csv; }
+          [[ -e experiments/advice-boundary/ab.csv ]] && git rm -q experiments/advice-boundary/ab.csv || true
+          git config user.name dsh-bot
+          git config user.email dsh-bot@users.noreply.github.com
+          git add -A experiments
+          git commit -m "chore(exp): 晚盘预算减半结果；清掉教诲首版试点数据" || { echo "无变化"; exit 0; }
+          git push
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: late-half
+          path: up/late.csv
