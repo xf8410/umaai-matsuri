@@ -151,7 +151,7 @@ impl MatsuriGame {
     /// 1. 复用会话已建好的 `BaseGame`（马娘 / 卡组 / 继承 / 回合 / flags / 友人 / 分布 / 训练计数）；
     /// 2. 复用建局的静态装配（[`Self::assemble`]）+ `init_persons`（编成门禁 / `deck_warnings`）；
     /// 3. **覆盖**剧本字段：人头、演目、教诲、合宿、発表会、助力、追加稽古、训练 Lv 加成、疲劳回复；
-    /// 4. 派生 `plan` / `forced_rest` / `career_failed` 与入口阶段。
+    /// 4. 派生 `plan` / `forced_rest` 与入口阶段（`career_failed` 不派生，恒为 `false`）。
     pub fn restore(
         input: RestoreInput<'_>,
         data: Arc<MatsuriData>,
@@ -248,7 +248,7 @@ impl MatsuriGame {
         game.stage = stage;
         game.plan = game.derive_plan();
         game.forced_rest = super::stage::is_forced_rest_turn(game.base.uma.chara_id(), turn);
-        game.career_failed = game.restored_career_failed(turn);
+        // 帧还在即接受：自选比赛的现实条件含粉丝数，本地无法按场次反推失败。
         Ok(game)
     }
 
@@ -585,6 +585,8 @@ impl MatsuriGame {
 
     /// 教诲槽：`fusionId == 0` → 未転成，`slots = adviceId`；否则 `slots = fusionId`、`fused = adviceId`
     fn restore_advice(&mut self, festa: &FestaState) {
+        self.advice.fusion_substituted = false;
+        let fusion = &self.config.deck.fusion;
         for act in &festa.acts {
             let Some(index) = act_index_of(act.act_type) else {
                 continue;
@@ -595,6 +597,14 @@ impl MatsuriGame {
             } else {
                 self.advice.slots[index] = act.fusion_id;
                 self.advice.fused[index] = act.advice_id;
+                let matches_preset = fusion
+                    .year2
+                    .iter()
+                    .chain(fusion.year3.iter())
+                    .any(|pair| pair.base == act.fusion_id && pair.target == act.advice_id);
+                if !matches_preset {
+                    self.advice.fusion_substituted = true;
+                }
             }
         }
         self.advice.acquired = self.base.turn >= SCENARIO_START_TURN
@@ -673,13 +683,6 @@ impl MatsuriGame {
             };
             self.train_level_bonus[train] = (level - from_clicks).max(0);
         }
-    }
-
-    /// 育成失败：区间已过末回合且场数未达标（帧仍在 → 正常应恒 `false`）
-    fn restored_career_failed(&self, turn: i32) -> bool {
-        self.base.uma.free_races.iter().any(|free| {
-            (free.end_turn as i32) < turn && self.base.uma.count_free_race(free) < free.count
-        })
     }
 
     /// 分布：协议人头 id → `person_index`（引擎按 `persons` 下标解释分布）

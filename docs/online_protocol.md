@@ -25,6 +25,7 @@
 | **`festa.persons[].targetId`** | 不可用 `targetId - 1` 算卡位（开新局友人占 1，中途加载友人不进表）；T0/T1 会下发 `origin == "guest"` 且 `targetId < 1000`（`101–115`）的占位项 |
 | **`trainLevelTotal == 0`** | `0` 表示本帧无有效训练等级（合宿 `command` 帧及 `load` / `event` / `special` 帧整组为 0） |
 | **`charaEffects` 病种序** | `1–6` 按日文文本库分类 142 顺序（`1 熬夜 / 2 懒惰 / 3 皮肤 / 4 变胖 / 5 偏头痛 / 6 不擅长`），勿按 `Ill` 位序推 |
+| **`properGround` / `properDistance`** | 马娘适性原值 `1–8 = G/F/E/D/C/B/A/S`（G 最低）；顺序 `[草, 泥]` 与 `[短, 英里, 中, 长]`。旧插件不给该字段 → 还原保持 `[sim].race_grades`，不按适性过滤；给了则每帧重算比赛表（继承可能提升适性） |
 | **指令 ID 非顺序映射** | 训练指令为 `101 速 / 105 耐 / 102 力 / 103 根 / 106 智`；稽古 `5101–5105`、転成 `601–605` 均为顺序 |
 | **跨端表滞后降级** | 插件卡表滞后时 `persons[i].charaId == 0`；事件表未收录时仅发 `storyId` 而不发 `story` |
 | **真机静态常量** | `maxActLevel` 恒 10、`needGauge` 恒 5、`lockedTrainingId` 恒 `-1`；`assistSupportLeft`（状态 47）仅表示有无，剩余次数由事件/消耗口径推算 |
@@ -45,5 +46,17 @@
 
 ## 4. `--verify-training` 与 G13 铁律
 
-- **G13 铁律**：`baseGame.training` **仅用于 `--verify-training` 离线/在线验算**，严禁参与 `restore` 与 rollout 决策。
+- **G13 铁律**：`baseGame.training` **仅用于 `--verify-training` 离线/在线验算**，严禁参与 `restore`、rollout 决策及在线实际动作反推（`actual_action.rs` 仅比对 `MatsuriGame` 账本/教诲槽差分）。
 - **验算口径**：合宿期 `training` 仍带普通训练占位假值且跨 1200 轴已按 `ReviseOver1200` 折半，比对前须结合未折半的 `fiveStatus` 经 `restore_displayed_gain` 还原；事件/结算帧全 0 预览跳过比对。
+
+---
+
+## 5. 在线输出协议（`--json` `scenario_extra` 与 `ai-decision.json` schema 3）
+
+- **JSON `scenario_extra`**（`crates/matsuri-ai/src/output.rs`）：保留 `expected_score` / `expected_stdev` / `expected_rank`，并在启用零漂移追踪时追加：
+  - `pure_luck_total` / `pure_luck_delta`：累计与本步零漂移运气（官方评分口径）；
+  - `skill_gain_total`：累计策略相对手写基线的技术增益；
+  - `luck_z`：已实现运气标准化 Z 值；
+  - `p90_prob` / `p90_z`：P90 / 目标分可达概率与标准化差距；
+  - `quit_status`：三态结构（`ok` / `warn` 含 `streak` / `quit` 含 `reason`）。
+- **`game{id}_ai-decision.json`（`schema: 3`）**（`crates/matsuri-cli/src/ai_trace.rs`）：`luck[]` 每项记录 `turn`、`total` / `delta`（与旧 schema 2 兼容）及 `pure_luck_total`、`pure_luck_delta`、`skill_gain_total`、`p90_prob`；`review report`（`crates/matsuri-tools/src/review/report.rs`）向下兼容读取 schema 2 与 schema 3。

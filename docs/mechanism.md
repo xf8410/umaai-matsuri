@@ -128,7 +128,9 @@
 - **赛后加成与特殊状态**：
   - 卡面赛后 `uma.race_bonus` 与汇报会/正式演出 `check_point_effect 204` **相乘**：`scale = (100 + uma.race_bonus) / 100 × (100 + check_points.race_bonus) / 100`；
   - **铁心的挑战者**（生野狄杜斯 `106301 / 106302`）：出道战后（`turn 12–71`）所有生涯赛五维 `×2.5`、PT `×0.46`（五维在剧本赛后之前乘算，PT 经 `race_pt_rate` 独立缩放）；自选赛、出道战与 URA 不生效。
-- **自选比赛义务区间（`freeRaces`）**：部分马娘在 `umaDB.json` `freeRaces` 规定区间内需打满 `count` 场不低于 `grade` 门槛的比赛（`1 = G1` 最高）。在**区间末回合 `End`**（`settle_free_race_deadline`）判定：达标触发一次「生涯比赛胜利」（`5/72`，吃 `race_scale` 与 `race_pt_rate`）；未达标置 `career_failed = true`、立即终止育成并跳过终了奖励。
+- **自选比赛义务区间（`freeRaces`）**：部分马娘在 `umaDB.json` `freeRaces` 规定区间内需打满 `count` 场不低于 `grade` 门槛的比赛（`1 = G1` 最高）。在**区间末回合 `End`**（`settle_free_race_deadline`）判定：达标触发一次「生涯比赛胜利」（`5/72`，吃 `race_scale` 与 `race_pt_rate`）；未达标置 `career_failed = true`、立即终止育成并跳过终了奖励。**帧还原口径**：帧还在就说明实际育成没有终止——区间的现实条件含粉丝数（本仓不建模，其他事件也会加粉丝），到达区间外的帧时「生涯比赛胜利」奖励已在 `End` 结算；因此 `restore` 不据「已过区间末 + 本地场次不足」反推失败，直接接收该帧继续模拟。
+
+- **比赛等级表按适性合并**：可选赛程由「场地 × 距离」八张表按马娘适性合成——低于 `[trainer].min_race_aptitude`（1–8 = G–S，默认 4 = D）的组合整段排除，每回合取启用组合里的最高等级。模拟侧在 `newgame` 算一次（不建模继承提升适性）；在线每帧用帧 `properGround` / `properDistance` 重算并重算 `free_races` 掩码，帧未给适性时回退 `[sim].race_grades`。
 - **属性上限**：基础上限 `2200 / 1850 / 1800 / 1700 / 1800`，上限突破后 `2500`（`❓` `single_mode_scenario.max_*` 与运行时 `max_stats` 关系待核）。
 
 **实现落点**
@@ -137,6 +139,7 @@
 |---|---|---|---|---|
 | 比赛结算与铁心状态 | `data/events.json`、`check_points[].race_bonus` | `Race` | `action.rs::do_race`、`mod.rs::race_scale` / `race_pt_rate` / `special_race_stats_bonus` | `tests/mechanics.rs` |
 | 自选比赛义务区间 | `umaDB.json` `freeRaces` | `End` / `Race` | `settle.rs::settle_free_race_deadline`、`mod.rs::free_race_progress` | `game/mod.rs`（`free_race_*`）+ `tests/mechanics.rs` |
+| 比赛等级表与适性合并 | `umaDB.json` `properGround` / `properDistance`、`ai_config` `[presets.race_grades]` | 建局 / 还原 | `race_table::merge_race_grades`、`mod.rs::apply_uma_race_aptitudes` / `set_race_grades`、`session.rs::apply_race_aptitudes` | `game/race_table.rs` 单测 + `game/mod.rs::apply_uma_aptitudes_filters_race_table` |
 | 休息 / 出行 / 治病 | `consts.rest_probs`、`outing` | `Rest` / `Outing` / `Clinic` | `action.rs::do_rest` / `do_normal_outing` / `do_friend_outing` / `do_clinic` | `tests/mechanics.rs` |
 
 ## 5. 教诲窗口、汇报会与事件
@@ -208,10 +211,14 @@
 - **作用面**：`train` 全候选搜索；`advice` 先按 `801` 去重并用手写价值矩阵剪枝至 top-16 后搜索；`event` 通过 `FlatSearch::search_with` 应用当前选项并沿 `event_queue` / `event_cursor` 续跑至终局（后续事件由手写基策选择）。
 - **口径与预算**：`MatsuriGame::search_score(pt_favor_rate)` 为搜索目标；中选下标按 `weighted_mean(radical_factor)` 计算；`fork_for_rollout(seed)` 按 `(seed, turn)` 独立派生规则流，每次搜索恰好消耗决策流 1 次 `next_u64`；当前无截断 leaf hook，生产 `max_depth = 0`。
 
-### 6.3 呈现口径
+### 6.3 呈现与零漂移运气 / P90 早期重开口径
 
 - `BoardPanel::compact()`（在线档）隐藏演目分配表、配色图例、可触发追加排练提示及起始说明；完整档与 `--explain`（`MATSURI_EXPLAIN=1`）输出全表与候选打分/理由，仅做只读预览、不耗随机流。
-- **在线运气行投影**：`matsuri-ai::output::projected_summary` 将官方口径期望分 `E₀` 统一平移至显示分空间：`E = E₀ + (77 − t) × luck_turn_bonus`（`luck_turn_bonus` 取值见 `data/ai_config.toml` `[record]`），档位按投影后 `E` 查 `constants.get_rank_name(E)`；`render_luck` 与 JSON 仅消费该结果。
+- **在线期望分投影**：`matsuri-ai::output::projected_summary` 将官方口径期望分 `E₀` 统一平移至显示分空间：`E = E₀ + (77 − t) × luck_turn_bonus`（`luck_turn_bonus` 取值见 `data/ai_config.toml` `[record]`），档位按投影后 `E` 查 `constants.get_rank_name(E)`；`render_luck_p90` 与 JSON 仅消费该结果。
+- **零漂移 TD 残差运气与 P90 早期重开**（`crates/matsuri-core/src/luck.rs`，配置段 `data/matsuri_config.toml` `[p90]`）：
+  - 以手写基线官方口径期望分 $V_{\text{hand}}(s_t)$ 与独立无偏重估（`unbiased_eval_n = 256`，消除 Winner's Curse）构造正交 TD 残差：$\Delta L_t = V_{\text{hand}}(s_t) - Q_{\text{actual}}^{\text{unbiased}}(s_{t-1}, a_{t-1})$，$\Delta G_t = Q_{\text{actual}}^{\text{unbiased}}(s_t, a_t) - V_{\text{hand}}(s_t)$；对所有卡组天然满足 $\mathbb{E}[\Delta L_t] = 0$，彻底取代旧的 `[decks.*.luck].segments` 分段拟合。
+  - 在线通过 `matsuri-ai::actual_action`（严格遵守 G13，仅用 `MatsuriGame` 账本/教诲槽差分，绝不读 `baseGame.training`）回推玩家实际动作。
+  - 相对 P90 可达性采用 MMSE 条件正态投影：$\sigma_{\text{final}} = \gamma_0 \sigma_0$，$\Delta = Z_{90}\sigma_{\text{final}} - (\gamma_0^2 L_{\text{pure}} - R_{\text{regret}})$，$\sigma_{\text{eff}} = \sqrt{(\gamma_t \sigma_t)^2 + (1-\gamma_0^2)\sigma_{\text{final}}^2 \cdot t/77}$，确保 $t=0$ 时 $p_{90}(0)=10.0\%$ 精确成立，且在终局阶段防止因 MCTS 技术补救（$L_{\text{pure}}$ 与 $G_{\text{skill}}$ 负相关）导致的高分局误退；结合保护期 `guard_turn`、连续确认 `confirm_turns` 与硬重开（自由赛失败 / 错失大成功检查点）输出 `Ok / Warn / Quit` 三态。
 - **属性显示压缩**：`matsuri-cli` 呈现层对五维值与上限在 `>1200` 部分减半向下取整；所有计分与结算一律使用原始值。
 
 ### 6.4 幸运体质（生病盾）
@@ -224,6 +231,7 @@
 |---|---|---|---|
 | 手写与搜索训练员 | `[decks.*.trainer]`、`[search]` | `trainer.rs::select_action` / `select_event_choice`、`value.rs`、`search.rs` | `trainer.rs` / `value.rs` / `search.rs` + `tests/` |
 | 卡组配置解析与合并 | `data/matsuri_config.toml` `[decks.*]` | `deck_config.rs` | `deck_config.rs` |
+| 零漂移运气与 P90 早期重开 | `data/matsuri_config.toml` `[p90]` | `matsuri-core/src/luck.rs`、`matsuri-ai/src/{actual_action.rs,session.rs}`、`matsuri-cli/src/online.rs::render_luck_p90` | `luck.rs` / `actual_action.rs` / `session.rs` / `online.rs` 单测 |
 | 在线投影与面板 | `data/ai_config.toml` `[record]` | `matsuri-ai/src/output.rs::projected_summary`、`matsuri-cli/src/panel.rs` | `matsuri-ai` / `matsuri-cli` 单测 |
 | 幸运体质拦截 | `UmaFlags.lucky_count` | `traits.rs::apply_event`、`train.rs::apply_training_failure` | `tests/mechanics.rs` |
 

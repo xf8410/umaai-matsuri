@@ -13,6 +13,7 @@ pub mod distribute;
 pub mod event;
 pub mod festa;
 pub mod person;
+pub mod race_table;
 pub mod restore;
 pub mod roster;
 pub mod settle;
@@ -125,6 +126,8 @@ pub struct AdviceLedger {
     pub fused: Array5,
     /// 本局是否已获得教诲（turn 2 的 `Begin` 首次授予；此前槽位不可用）
     pub acquired: bool,
+    /// 本局融合是否偏离当前卡组档预设（发生顶替或在线帧载入非预设配对）
+    pub fusion_substituted: bool,
 }
 
 /// 训练 / 演目稽古预览（手动核对与前端面板）
@@ -485,6 +488,48 @@ impl MatsuriGame {
         self.data.rules.act_level_max_with_friend
     }
 
+    /// 按 umaDB 适性合并比赛等级表（模拟侧建局时算一次）
+    ///
+    /// 模拟不建模「继承提升适性」，适性在整局里是静态的；数据缺失（旧 umaDB）时
+    /// 保持现有等级表不变，等价回退 `[sim].race_grades`。
+    pub fn apply_uma_race_aptitudes(
+        &mut self,
+        tables: &std::collections::BTreeMap<String, Vec<i32>>,
+        min_aptitude: i32,
+    ) -> Result<()> {
+        let Ok(uma) = self.base.uma.get_data() else {
+            return Ok(());
+        };
+        if uma.proper_ground.len() != 2 || uma.proper_distance.len() != 4 {
+            return Ok(());
+        }
+        let merged = crate::game::race_table::merge_race_grades(
+            tables,
+            [uma.proper_ground[0], uma.proper_ground[1]],
+            [
+                uma.proper_distance[0],
+                uma.proper_distance[1],
+                uma.proper_distance[2],
+                uma.proper_distance[3],
+            ],
+            min_aptitude,
+        );
+        self.set_race_grades(merged)
+    }
+
+    /// 替换比赛等级表并重算自选比赛区间掩码
+    ///
+    /// 适性过滤（`race_table::merge_race_grades`）改表后调用：`free_races` 的掩码是从
+    /// 等级表算出的派生态，不重算会继续按旧表走。帧内适性可能被继承提升，故在线每帧重算。
+    pub fn set_race_grades(&mut self, grades: Vec<i32>) -> Result<()> {
+        self.base.race_grades = Arc::new(grades);
+        let grades = Arc::clone(&self.base.race_grades);
+        for free in &mut self.base.uma.free_races {
+            free.update_turn_mask(grades.as_slice())?;
+        }
+        Ok(())
+    }
+
     /// 当前回合所在「自选比赛义务区间」的达标进度：`(剩余需打场数, 区间内剩余可赛回合数)`
     ///
     /// 返回 `None`：不在任何 `freeRaces` 区间 / 该区间已达标 / 该回合被区间等级门槛挡掉
@@ -523,6 +568,27 @@ impl MatsuriGame {
             return None;
         }
         actions.iter().position(|action| *action == Action::Race)
+    }
+
+    /// 是否处于自选比赛义务区间临近状态（剩余可赛回合 `left <= need + slack`）
+    pub(crate) fn is_obligation_pending(&self, slack: u32) -> bool {
+        self.free_race_progress()
+            .is_some_and(|(need, left)| left <= need.saturating_add(slack))
+    }
+
+    /// 未来 `horizon` 回合内是否存在尚未达标的発表会 / 本番检查点
+    pub(crate) fn is_checkpoint_tight(&self, horizon: i32) -> bool {
+        self.data.schedule.iter().any(|schedule| {
+            let gap = schedule.turn - self.turn;
+            (0..=horizon).contains(&gap)
+                && (self
+                    .acts
+                    .level
+                    .iter()
+                    .filter(|&&lv| lv >= schedule.need_act_level)
+                    .count() as i32)
+                    < schedule.need_act_num
+        })
     }
 
     /// 普通训练等级上限（剧本资产规则；`train_level` 的夹取来源）
@@ -871,6 +937,22 @@ pub fn build_game(cfg: &Config, data: Arc<MatsuriData>) -> Result<MatsuriGame> {
         data,
     )
 }
+/// 建局并按 umaDB 适性合并比赛等级表（模拟侧入口）
+///
+/// 与 [`build_game`] 的唯一差别：建局后用马娘适性 + `min_race_aptitude` 重算等级表
+/// 与自选比赛掩码。模拟不建模继承提升适性，所以整局只需在开局算这一次。
+pub fn build_game_with_aptitude(
+    cfg: &Config,
+    config: &crate::MatsuriConfig,
+    data: Arc<MatsuriData>,
+) -> Result<MatsuriGame> {
+    let mut game = build_game(cfg, data)?.with_config(config.clone());
+    game.apply_uma_race_aptitudes(
+        &cfg.presets.race_grades,
+        config.deck.trainer.min_race_aptitude,
+    )?;
+    Ok(game)
+}
 
 #[cfg(test)]
 mod tests {
@@ -1015,6 +1097,25 @@ mod tests {
         game.on_simulation_end(&trainer, &mut rng)
             .expect("终局结算");
         assert_eq!(game.base.uma.skill_pt, before, "育成失败局不应发放终局奖励");
+    }
+
+    /// 适性过滤：低于阈值的组合被排除，等级表与 free_races 掩码一起重算
+    #[test]
+    fn apply_uma_aptitudes_filters_race_table() {
+        // 105902 适性：草 A / 泥 G、短 E / 英里 A / 中 A / 长 F
+        let mut game = crate::testing::sample_game_with_uma(105902);
+        let before = (*game.base.race_grades).clone();
+        let mut tables = std::collections::BTreeMap::new();
+        tables.insert("turf_short".to_string(), vec![3; 72]);
+        tables.insert("turf_mile".to_string(), vec![1; 72]);
+        game.apply_uma_race_aptitudes(&tables, 7)
+            .expect("合并等级表");
+        assert_eq!(
+            game.base.race_grades.as_slice(),
+            &[1i32; 72][..],
+            "只剩草英里（A）"
+        );
+        assert_ne!(before, *game.base.race_grades, "等级表应被替换");
     }
 
     /// 区间未达标：在区间最后一回合的 End 判定失败（终止），终局跳过奖励

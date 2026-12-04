@@ -1,7 +1,7 @@
 # 活跃待办清单（Todo）
 
 > 本文件收拢跨阶段拆解下来的**真实未完成事项**（已落地与已收口项不留存）。
-> 数值占位与待真机核对项见 [`stubs.md`](stubs.md)；Search SH 专项设计见 [`search_sh.md`](search_sh.md)。
+> 数值占位与待真机核对项见 [`stubs.md`](stubs.md)；Wave 4（4A–4D）分期执行路线与里程碑见 [`wave4_plan.md`](wave4_plan.md)（4A 已完成，4B–4D 暂缓）；Search SH 专项设计见 [`search_sh.md`](search_sh.md)。
 
 ---
 
@@ -26,6 +26,7 @@
 - [ ] **`max_depth` 叶估与去假令牌**：需要截断叶估时在引擎侧接线；PendingDecision/step+choose 是否重构另行拍板。
 - [ ] **凯斯奇迹 T65 迁移**：引擎具备马娘特殊事件记录后，移除 `game/stage.rs` 临时表。
 - [ ] **自选比赛与引擎数据契约**：核对 `race_grades`、RaceMask、free-race 校验和通用事件状态位/RNG 轴。
+- [ ] **比赛表适性合并的基线重录**：合并逻辑已落地（2026-12-03）——`race_table::merge_race_grades` + `enabled_combinations`、离线 `build_game_with_aptitude`（建局一次）、在线帧适性（每帧重算 + 掩码重算）、`[trainer].min_race_aptitude`（1–8，默认 1）、表变化提示。默认阈值 1 下合并表与 `standard` 有 8 处回合差，`bench` / `cardtest` 数值已位移，待重录四条基线并记影响面。
 
 ## 3. 在线、插件与启动器
 
