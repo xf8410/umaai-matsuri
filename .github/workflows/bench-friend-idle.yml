@@ -1,0 +1,65 @@
+name: Bench friend idle
+
+# 临时验收工作流：搜索档 100 局 × N=1024（Race + D-ARC），四臂同种子 CRN。
+# 用完即删，不合并。
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [upstream, pr, dyn, fix55]
+    env:
+      RAYON_NUM_THREADS: "2"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@1.99.0
+
+      - name: Prepare arm
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.arm }}" in
+            upstream)
+              git checkout 2ea4fec
+              git submodule update --init --recursive
+              ;;
+            pr)
+              sed -i 's/^friend_idle = 1\.0$/friend_idle = 0.0/' data/matsuri_config.toml
+              grep -c '^friend_idle = 0\.0$' data/matsuri_config.toml
+              ;;
+            fix55)
+              sed -i 's/^    (max_vital - recovery)\.clamp(FRIEND_IDLE_MIN_THRESHOLD, FRIEND_IDLE_MAX_THRESHOLD)$/    let _ = (max_vital, recovery, step);\n    55/' \
+                crates/matsuri-core/src/value.rs
+              grep -n -A1 'let _ = (max_vital, recovery, step);' crates/matsuri-core/src/value.rs
+              ;;
+          esac
+
+      - name: Build bench
+        run: cargo build --locked --release -p matsuri-tools --bin bench
+
+      - name: Run 100 games
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./target/release/bench game --search-n 1024 --scheme race --darc \
+            --uma 105902 --seed 61444 --games 100 > out.csv 2> err.log || {
+              tail -60 err.log; exit 1; }
+          tail -3 out.csv
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.arm }}
+          path: out.csv
+          if-no-files-found: error
