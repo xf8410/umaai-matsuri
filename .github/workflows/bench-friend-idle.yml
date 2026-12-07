@@ -3,6 +3,8 @@ name: Bench friend idle
 # 临时验收工作流：搜索档 100 局 × N=1024（Race + D-ARC），四臂同种子 CRN。
 # 用完即删，不合并。
 on:
+  push:
+    branches: [bench/friend-idle]
   workflow_dispatch:
 permissions:
   contents: read
