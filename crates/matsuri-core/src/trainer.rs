@@ -34,6 +34,18 @@ pub struct DistillCandidateFeatures {
     pub board: [f64; 10],
 }
 
+/// 友人出行最后可用回合（引擎 `BaseGame::can_friend_outing` 要求 `turn < 72`）
+const FRIEND_OUTING_LAST_TURN: i32 = 71;
+
+/// 友人出行的剩余可用回合（以最后可出行回合为界，按 0.82 剔除比赛 / 强制回合）
+///
+/// 用 `max_turn()`（77）作界会把 URA 排练段（72–77，不可出行）算进余量，
+/// 推迟出行时凭空多出 6 个回合的余量，守门 ③ 迟触发，5 段走不满。
+fn friend_outing_usable_turns(game: &MatsuriGame) -> usize {
+    let remaining = (FRIEND_OUTING_LAST_TURN - game.turn()).max(0);
+    (f64::from(remaining) * 0.82) as usize
+}
+
 /// 手写训练员（无状态：策略只来自随局配置；便于 `FlatSearch` rollout 复用）
 pub struct MatsuriTrainer {
     policy: Option<Box<DistilledPolicy>>,
@@ -162,8 +174,7 @@ impl MatsuriTrainer {
         }
         if actions.contains(&Action::FriendOuting) {
             let remaining_uses = game.friend.out_used.iter().filter(|used| !**used).count();
-            let remaining_turns = (game.max_turn() - game.turn()).max(0) as usize;
-            let usable_turns = (remaining_turns as f64 * 0.82) as usize;
+            let usable_turns = friend_outing_usable_turns(game);
             if remaining_uses > 0 && remaining_uses >= usable_turns {
                 return false;
             }
@@ -391,14 +402,14 @@ impl MatsuriTrainer {
         }
 
         // 守门 ③：友人外出截止线（剩余次数 ≥ 剩余可用回合 → 强制友人外出）
+        // 余量以最后可出行回合（71）为界，不用 `max_turn()`：72–77 是 URA 排练段，
+        // 引擎禁止友人出行，把它算进余量会让截止线晚 6 个回合触发，5 段走不满。
         if let Some(index) = actions
             .iter()
             .position(|action| *action == Action::FriendOuting)
         {
             let remaining_uses = game.friend.out_used.iter().filter(|used| !**used).count();
-            let remaining_turns = (game.max_turn() - game.turn()).max(0) as usize;
-            // 比赛回合不可出行，估算可用回合（排除约 18% 比赛/强制回合）
-            let usable_turns = (remaining_turns as f64 * 0.82) as usize;
+            let usable_turns = friend_outing_usable_turns(game);
             if remaining_uses > 0 && remaining_uses >= usable_turns {
                 diag!(
                     "【决策】T{} 守门·友人外出截止（剩{}次/可用{}回合）",
@@ -703,6 +714,30 @@ mod tests {
     use rand::SeedableRng;
 
     use super::*;
+
+    /// 守门 ③ 的余量以最后可出行回合（71）为界：URA 排练段（72–77）不计入
+    #[test]
+    fn friend_outing_deadline_excludes_ura_rehearsal_turns() {
+        let mut game = crate::testing::sample_game();
+        game.base.turn = 60;
+        assert_eq!(
+            friend_outing_usable_turns(&game),
+            9,
+            "T60 距 71 共 11 回合 × 0.82"
+        );
+        game.base.turn = 70;
+        assert_eq!(
+            friend_outing_usable_turns(&game),
+            0,
+            "T70 后只剩 T71 一个可出行回合"
+        );
+        game.base.turn = 72;
+        assert_eq!(
+            friend_outing_usable_turns(&game),
+            0,
+            "URA 排练段不可友人出行，余量必须为 0"
+        );
+    }
 
     #[test]
     fn trainer_prefers_heal_when_bad_trainer() {

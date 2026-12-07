@@ -187,7 +187,10 @@ pub struct TrainerConfig {
     pub act_level_target: i32,
     /// 是否打自选比赛（false = 只在目标赛出手）
     pub self_race: bool,
-    /// 友人外出是否尽早用完（攻略策略；false = 按收益打分）
+    /// 友人外出是否尽早用完（默认 false = 按收益打分）
+    ///
+    /// 5 段总量固定 +5 演目 Lv，早用只是把出行挤进前期训练回合的时间置换，
+    /// 实测终局分更低（`benchmark/_local/acts_friend/summary.md`）。
     pub friend_outing_early: bool,
     /// 自选比赛（freeRaces 义务区间）补足紧迫度的软加分权重
     ///
@@ -231,6 +234,11 @@ pub struct DynamicConfig {
     pub vital_decay: f64,
     /// 满体力闲置惩罚放大：`idle_penalty *= 1 + k·(vital − 70) / 30`
     pub vital_idle: f64,
+    /// 友人出行满体力闲置惩罚开关（`0` = 关；`1` = 按本段实际回体的动态门槛施加）
+    ///
+    /// 友人出行是 5 次固定期权，满体力 / 绝好调时用掉等于把「后期低体回血、掉心情救场」
+    /// 的保险提前兑现成溢出体力。仓内三档默认开；关掉即回到纯账面打分（对照实验用）。
+    pub friend_idle: f64,
     /// 稽古节奏（卡回合 ↔ 加速升级）：`level_value *= 1 + k·(达标线 − 短板 Lv) / 3`
     pub keiko_tempo: f64,
 }
@@ -243,6 +251,7 @@ impl Default for DynamicConfig {
             act_catchup: 0.0,
             vital_decay: 0.0,
             vital_idle: 0.0,
+            friend_idle: 0.0,
             keiko_tempo: 0.0,
         }
     }
@@ -363,7 +372,7 @@ impl Default for TrainerConfig {
             checkpoint_margin: 4,
             act_level_target: 2,
             self_race: false,
-            friend_outing_early: true,
+            friend_outing_early: false,
             free_race_urgency: 1.764718,
             min_race_aptitude: 4,
             status_weights: [0.994888, 0.542242, 0.407084, 0.156003, 0.860951],
@@ -393,6 +402,7 @@ impl Default for TrainerConfig {
                 act_catchup: 0.012934,
                 vital_decay: 0.005776,
                 vital_idle: 1.625975,
+                friend_idle: 1.0,
                 keiko_tempo: 2.239315,
             },
             overflow: OverflowConfig {
@@ -899,11 +909,12 @@ fn validate_trainer(trainer: &TrainerConfig) -> Result<()> {
         );
     }
     let dynamic = &trainer.dynamic;
-    let entries: [(&str, f64, f64); 5] = [
+    let entries: [(&str, f64, f64); 6] = [
         ("dynamic.status_catchup", dynamic.status_catchup, 4.0),
         ("dynamic.act_catchup", dynamic.act_catchup, 2.0),
         ("dynamic.vital_decay", dynamic.vital_decay, 1.0),
         ("dynamic.vital_idle", dynamic.vital_idle, 4.0),
+        ("dynamic.friend_idle", dynamic.friend_idle, 4.0),
         ("dynamic.keiko_tempo", dynamic.keiko_tempo, 4.0),
     ];
     for (name, value, upper) in entries {
