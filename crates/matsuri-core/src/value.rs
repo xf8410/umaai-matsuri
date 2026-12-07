@@ -32,7 +32,10 @@ const SHINING_BONUS: f64 = 15.0;
 const KENSAN_TRIGGER_BONUS: f64 = 200.0;
 /// 多亮起囤积的惩罚（亮起会锁人、降低其他位置期望人头）
 const LIT_HOARD_PENALTY: f64 = 60.0;
-/// 友人外出「尽早用完」策略的加分
+/// 友人外出「尽早用完」策略的加分（仅 `friend_outing_early = true` 时启用，默认关）
+///
+/// 无机制依据：5 段总量固定 +5 演目 Lv，早用只是把出行挤进前期训练回合的时间置换。
+/// 保留给攻略对照实验；实测早用终局分更低（`benchmark/_local/acts_friend/summary.md`）。
 const FRIEND_OUTING_EARLY_BONUS: f64 = 120.0;
 /// 治病的保底价值（生病 / 不擅长时）
 const CLINIC_VALUE: f64 = 400.0;
@@ -814,7 +817,7 @@ impl<'a> Model<'a> {
         value
     }
 
-    /// 友人出行估值（段事件期望 + 最低演目 Lv+1 + 槽 +1；攻略「尽早用完」加分）
+    /// 友人出行估值（段事件期望 + 最低演目 Lv+1 + 槽 +1；`friend_outing_early` 时另加策略加分）
     fn friend_outing_value(&self) -> f64 {
         if self.game.friend_outing_add_level().is_none() {
             return f64::NEG_INFINITY;

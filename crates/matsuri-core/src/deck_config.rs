@@ -187,7 +187,10 @@ pub struct TrainerConfig {
     pub act_level_target: i32,
     /// 是否打自选比赛（false = 只在目标赛出手）
     pub self_race: bool,
-    /// 友人外出是否尽早用完（攻略策略；false = 按收益打分）
+    /// 友人外出是否尽早用完（默认 false = 按收益打分）
+    ///
+    /// 5 段总量固定 +5 演目 Lv，早用只是把出行挤进前期训练回合的时间置换，
+    /// 实测终局分更低（`benchmark/_local/acts_friend/summary.md`）。
     pub friend_outing_early: bool,
     /// 自选比赛（freeRaces 义务区间）补足紧迫度的软加分权重
     ///
@@ -363,7 +366,7 @@ impl Default for TrainerConfig {
             checkpoint_margin: 4,
             act_level_target: 2,
             self_race: false,
-            friend_outing_early: true,
+            friend_outing_early: false,
             free_race_urgency: 1.764718,
             min_race_aptitude: 4,
             status_weights: [0.994888, 0.542242, 0.407084, 0.156003, 0.860951],
