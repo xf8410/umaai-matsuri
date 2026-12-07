@@ -49,6 +49,14 @@ const FORCED_RACE_BASE: f64 = 500.0;
 const HIGH_VITAL_IDLE_PENALTY: f64 = 200.0;
 /// 满体力阈值
 const HIGH_VITAL_THRESHOLD: i32 = 70;
+/// 友人出行闲置门槛下限（本段回体多时的最低门槛）
+const FRIEND_IDLE_MIN_THRESHOLD: i32 = 50;
+/// 友人出行闲置门槛上限（回体少时退回固定满体力阈值）
+const FRIEND_IDLE_MAX_THRESHOLD: i32 = 70;
+/// 友人出行闲置判定的检查点视界（回合）：视界内有未达标発表会 / 本番则不扣分
+const FRIEND_IDLE_CHECKPOINT_HORIZON: i32 = 6;
+/// 第 3 段双选项按回体档（选项 1）封顶的回体量
+const FRIEND_STEP3_RECOVERY_CAP: i32 = 50;
 /// 演目 Lv 上限（有 SSR 吾妻时可到 10）
 const ACT_LEVEL_CAP: i32 = 10;
 /// 第三年合宿结束后的稽古兑现窗口末回合（本番后空窗期结束、URA 前）
@@ -76,6 +84,20 @@ fn fast_status_point(value: i32) -> i32 {
     } else {
         umaai_core::score::status_point(value)
     }
+}
+
+#[inline]
+/// 友人出行闲置门槛：本段回得越多，允许在越低体力时保留出行
+///
+/// `max_vital − recovery` 夹在 `[50, 70]`：回体多（满破友人 49–52）自然落在 56–63，
+/// 回体少（无加成 30–35）退回固定 70。第 3 段按回体档封顶 50，防止 75 把门槛压得过低。
+fn friend_idle_threshold(max_vital: i32, recovery: i32, step: usize) -> i32 {
+    let recovery = if step == 3 {
+        recovery.min(FRIEND_STEP3_RECOVERY_CAP)
+    } else {
+        recovery
+    };
+    (max_vital - recovery).clamp(FRIEND_IDLE_MIN_THRESHOLD, FRIEND_IDLE_MAX_THRESHOLD)
 }
 
 #[inline]
@@ -818,6 +840,9 @@ impl<'a> Model<'a> {
     }
 
     /// 友人出行估值（段事件期望 + 最低演目 Lv+1 + 槽 +1；`friend_outing_early` 时另加策略加分）
+    ///
+    /// 满体力 / 绝好调且不在检查点紧迫期时另扣**闲置惩罚**（见 [`Self::friend_idle_penalty`]）：
+    /// 5 次出行是固定期权，满体时兑现等于把后期回血 / 救心情的保险换成溢出体力。
     fn friend_outing_value(&self) -> f64 {
         if self.game.friend_outing_add_level().is_none() {
             return f64::NEG_INFINITY;
@@ -832,25 +857,64 @@ impl<'a> Model<'a> {
             .unwrap_or(1);
         // 段键是固定 1–5 的字面量：直接借用查表，避免 `step.to_string()` 与整条事件深拷贝
         const STEP_KEYS: [&str; 5] = ["1", "2", "3", "4", "5"];
-        let expected = Data::get()
-            .ok()
-            .and_then(|data| {
-                STEP_KEYS
-                    .get(step.saturating_sub(1))
-                    .and_then(|key| data.events.friend_events.get(*key))
-            })
-            .map(|event| {
-                event
-                    .choices
-                    .first()
-                    .map_or(0.0, |group| self.event_choice_value(event.id, 0, group))
-            })
-            .unwrap_or(50.0);
+        let event = Data::get().ok().and_then(|data| {
+            STEP_KEYS
+                .get(step.saturating_sub(1))
+                .and_then(|key| data.events.friend_events.get(*key))
+        });
+        let expected = event.map_or(50.0, |event| {
+            event
+                .choices
+                .first()
+                .map_or(0.0, |group| self.event_choice_value(event.id, 0, group))
+        });
         let mut value = expected + self.resource_value(&Action::FriendOuting);
         if self.cfg.friend_outing_early {
             value += FRIEND_OUTING_EARLY_BONUS;
         }
+        let recovery = event
+            .and_then(|event| event.choices.first())
+            .and_then(|group| group.first())
+            .map_or(0, |row| row.value.vital);
+        value -= self.friend_idle_penalty(step, recovery);
         value
+    }
+
+    /// 友人出行满体力闲置惩罚
+    ///
+    /// 触发条件：`friend_idle > 0`、干劲绝好调（`motivation >= 5`）、未来
+    /// [`FRIEND_IDLE_CHECKPOINT_HORIZON`] 回合内没有未达标的発表会 / 本番。
+    /// 门槛按**本段实际回体**动态取 `(max_vital − recovery).clamp(50, 70)`：
+    /// 回得越多越经得起等（门槛越低），回得少时退回固定 70，与休息 / 普通出行同口径。
+    ///
+    /// 第 3 段是双选项（回体 50 / 不回体给属性 + PT）：门槛只按回体档算并封顶 50，
+    /// 避免满破加成后的 75 把门槛压到 50 以下、导致这段迟迟不用。
+    fn friend_idle_penalty(&self, step: usize, base_recovery: i32) -> f64 {
+        if self.cfg.dynamic.friend_idle <= 0.0 {
+            return 0.0;
+        }
+        let uma = self.game.uma();
+        if uma.motivation < 5
+            || self
+                .game
+                .is_checkpoint_tight(FRIEND_IDLE_CHECKPOINT_HORIZON)
+        {
+            return 0.0;
+        }
+        let recovery = if base_recovery > 0 {
+            let bonus = self.game.friend.vital_bonus;
+            (base_recovery * (100 + bonus) / 100).max(0)
+        } else {
+            0
+        };
+        let threshold = friend_idle_threshold(uma.max_vital, recovery, step);
+        if uma.vital < threshold {
+            return 0.0;
+        }
+        let over = f64::from(uma.vital - threshold);
+        HIGH_VITAL_IDLE_PENALTY
+            * self.cfg.dynamic.friend_idle
+            * (1.0 + self.cfg.dynamic.vital_idle * over / 30.0)
     }
 
     /// 自选比赛义务紧迫度（0–1）：区间剩余需打场数 / 剩余可赛回合数
@@ -1713,5 +1777,54 @@ mod tests {
         game.plan.camp_zone = false;
         let model = Model::new(&game, &cfg).expect("模型");
         assert!(model.ctx.endgame, "第三年合宿结束时起进入末段窗口");
+    }
+
+    /// 闲置门槛随本段实际回体变化：满破友人 49/45/75/52/52 → 59/63/58/56/56
+    #[test]
+    fn friend_idle_threshold_tracks_step_recovery() {
+        let max_vital = 108;
+        assert_eq!(friend_idle_threshold(max_vital, 49, 1), 59);
+        assert_eq!(friend_idle_threshold(max_vital, 45, 2), 63);
+        assert_eq!(
+            friend_idle_threshold(max_vital, 75, 3),
+            58,
+            "第 3 段按回体档封顶 50，75 不应把门槛压到 50 以下"
+        );
+        assert_eq!(friend_idle_threshold(max_vital, 52, 4), 56);
+        assert_eq!(friend_idle_threshold(max_vital, 52, 5), 56);
+        // 无「回复量提高」词条（33/30/50/35/35）：退回固定上限 70
+        assert_eq!(friend_idle_threshold(max_vital, 33, 1), 70);
+        assert_eq!(friend_idle_threshold(max_vital, 35, 4), 70);
+    }
+
+    /// 满体绝好调且无检查点压力：闲置惩罚应把友人出行估值显著压低
+    #[test]
+    fn friend_idle_penalty_applies_at_full_vital() {
+        let mut game = sample_game();
+        game.friend.card_id = Some(30323);
+        game.friend.vital_bonus = 50;
+        game.turn = 30;
+        let max_vital = game.uma().max_vital;
+        game.uma_mut().vital = max_vital;
+        game.uma_mut().motivation = 5;
+        let mut cfg = game.config.deck.trainer.clone();
+        cfg.friend_outing_early = false;
+
+        cfg.dynamic.friend_idle = 0.0;
+        let off = Model::new(&game, &cfg).expect("模型").friend_outing_value();
+        cfg.dynamic.friend_idle = 1.0;
+        let on = Model::new(&game, &cfg).expect("模型").friend_outing_value();
+        assert!(off.is_finite() && on.is_finite(), "有友人卡时应可估值");
+        assert!(
+            on < off - 150.0,
+            "满体时应显著压低：off={off:.1} on={on:.1}"
+        );
+
+        // 低体力时门槛不触发，两者一致
+        game.uma_mut().vital = 30;
+        let off_low = Model::new(&game, &cfg).expect("模型").friend_outing_value();
+        cfg.dynamic.friend_idle = 0.0;
+        let base_low = Model::new(&game, &cfg).expect("模型").friend_outing_value();
+        assert!((off_low - base_low).abs() < f64::EPSILON, "低体力不扣分");
     }
 }

@@ -201,6 +201,7 @@
   1. 候选数为 1 直接选；全为教诲排列时交价值矩阵择优；生病/不擅长（不含仅变胖）且可治病时优先治病；
   2. 其余候选按 `成功收益 × (1 − 失败率) + 失败惩罚 × 失败率` 与资源期望打分，内部常数集中于 `value.rs`，策略旋钮由 `config.deck.trainer` 注入。
 - **守门链**（`choose_action`，先于打分表）：自选赛补足 → 治病 → 合宿全练 → 友人外出截止 → 体力危险 → 心情崩坏；其中友人截止线的余量以**最后可出行回合 `T71`**（引擎 `can_friend_outing` 要求 `turn < 72`）为界、按 `0.82` 折算可用回合，剩余段数 ≥ 可用回合即强制出行。
+- **友人出行闲置惩罚**（`value.rs::friend_idle_penalty`，旋钮 `[trainer.dynamic].friend_idle`）：5 次出行是固定期权，满体力 / 绝好调时兑现等于把后期回血、掉心情救场换成溢出体力。当 `friend_idle > 0`、`motivation = 5` 且未来 `6` 回合内无未达标発表会 / 本番时，按本段实际回体 `r`（基础回体 × 友人卡「回复量提高」词条，第 3 段按回体档封顶 `50`）取门槛 `(max_vital − r).clamp(50, 70)`；`vital ≥ 门槛` 时扣 `200 × friend_idle × (1 + vital_idle × (vital − 门槛) / 30)`。满破吾妻五段门槛约 `59 / 63 / 58 / 56 / 56`（`max_vital = 108`）。
 - **溢出与末段排练**（旋钮数值见 `data/matsuri_config.toml`）：
   - `[trainer.overflow]`：按生效上限 `five_status_limit` 与 `margin` 判定近顶轴，对非近顶轴放大 `1 + tilt × 近顶轴数 / 5`，主属性近顶时副属性与 PT 保留 `keep` 加权（仅作用于训练估值）；
   - `[trainer.endgame]`：作用于第三年合宿后至 `T71` 的普通回合，`pressure = max(0, (pending − normal_turns) / pending)`，对满槽 `ActTrain` 加 `keiko × (1 + scarcity × pressure)`、未满 `act Lv` 加 `level × min(gap, 2)`、普通 `Train` 扣 `normal_penalty × pressure`。

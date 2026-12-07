@@ -234,6 +234,11 @@ pub struct DynamicConfig {
     pub vital_decay: f64,
     /// 满体力闲置惩罚放大：`idle_penalty *= 1 + k·(vital − 70) / 30`
     pub vital_idle: f64,
+    /// 友人出行满体力闲置惩罚开关（`0` = 关；`1` = 按本段实际回体的动态门槛施加）
+    ///
+    /// 友人出行是 5 次固定期权，满体力 / 绝好调时用掉等于把「后期低体回血、掉心情救场」
+    /// 的保险提前兑现成溢出体力。仓内三档默认开；关掉即回到纯账面打分（对照实验用）。
+    pub friend_idle: f64,
     /// 稽古节奏（卡回合 ↔ 加速升级）：`level_value *= 1 + k·(达标线 − 短板 Lv) / 3`
     pub keiko_tempo: f64,
 }
@@ -246,6 +251,7 @@ impl Default for DynamicConfig {
             act_catchup: 0.0,
             vital_decay: 0.0,
             vital_idle: 0.0,
+            friend_idle: 0.0,
             keiko_tempo: 0.0,
         }
     }
@@ -396,6 +402,7 @@ impl Default for TrainerConfig {
                 act_catchup: 0.012934,
                 vital_decay: 0.005776,
                 vital_idle: 1.625975,
+                friend_idle: 1.0,
                 keiko_tempo: 2.239315,
             },
             overflow: OverflowConfig {
@@ -902,11 +909,12 @@ fn validate_trainer(trainer: &TrainerConfig) -> Result<()> {
         );
     }
     let dynamic = &trainer.dynamic;
-    let entries: [(&str, f64, f64); 5] = [
+    let entries: [(&str, f64, f64); 6] = [
         ("dynamic.status_catchup", dynamic.status_catchup, 4.0),
         ("dynamic.act_catchup", dynamic.act_catchup, 2.0),
         ("dynamic.vital_decay", dynamic.vital_decay, 1.0),
         ("dynamic.vital_idle", dynamic.vital_idle, 4.0),
+        ("dynamic.friend_idle", dynamic.friend_idle, 4.0),
         ("dynamic.keiko_tempo", dynamic.keiko_tempo, 4.0),
     ];
     for (name, value, upper) in entries {

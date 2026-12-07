@@ -173,6 +173,7 @@ status_catchup = 3.086141
 act_catchup = 0.012934
 vital_decay = 0.005776
 vital_idle = 1.625975
+friend_idle = 1.0
 keiko_tempo = 2.239315
 
 # 溢出处理（按生效上限判定；全 0 = 关闭）
@@ -253,6 +254,7 @@ status_catchup = 1.948776
 act_catchup = 0.04151
 vital_decay = 0.026378
 vital_idle = 2.83136
+friend_idle = 1.0
 keiko_tempo = 1.971662
 
 [decks.stamina_build.trainer.overflow]
@@ -332,6 +334,7 @@ status_catchup = 1.732
 act_catchup = 0.109
 vital_decay = 0.016
 vital_idle = 2.123
+friend_idle = 1.0
 keiko_tempo = 0.865
 
 [decks.wisdom_build.trainer.overflow]
