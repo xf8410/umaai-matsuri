@@ -431,9 +431,8 @@ pub(crate) const ADVICE_PHYS_MARGIN_RATIO: f64 = 0.35;
 /// 0.1 跨演目溢出、201/301 落 0 卡）不得再以与好落位同价的头分参与残差
 /// 槽停车竞争。物理严格零格上限为 0（泛化旧版无担当/纯卡效封顶）。
 pub(crate) fn apply_physical_correction(slot: &mut [[f64; 5]; 5], phys: &[[f64; 5]; 5]) {
-    let col_max: [f64; 5] = std::array::from_fn(|source| {
-        phys.iter().map(|row| row[source]).fold(0.0f64, f64::max)
-    });
+    let col_max: [f64; 5] =
+        std::array::from_fn(|source| phys.iter().map(|row| row[source]).fold(0.0f64, f64::max));
     for (slot_row, phys_row) in slot.iter_mut().zip(phys.iter()) {
         for ((cell, &phys_cell), &col) in slot_row.iter_mut().zip(phys_row).zip(&col_max) {
             let cap = if phys_cell <= 1e-9 {
