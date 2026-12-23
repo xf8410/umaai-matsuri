@@ -264,6 +264,12 @@ pub struct MatsuriGame {
     pub forced_rest: bool,
     /// 育成失败标记（自选比赛区间未达标 → 终止；终局跳过奖励）
     pub career_failed: bool,
+    /// 已完成回合末剧本结算的回合（発表会 / 合宿 Lv / 义务截止；`End` 重跑幂等守卫）
+    pub(crate) turn_end_settled_turn: Option<i32>,
+    /// 已完成教诲窗口结算的回合（融合 / 分配；`End` 重跑不得再决策一遍）
+    pub(crate) advice_window_settled: Option<(i32, usize)>,
+    /// T66 进化技能 hint 是否已记账（只记一次）
+    pub(crate) evolution_hint_applied: bool,
     /// 友人出行解锁时获得的「疲劳回复」flag（剧本自持；体力 ≤49 时一次 +15）
     pub fatigue_recovery: bool,
     /// 灵感效率折算的小数进位余量（`[pre].hint_efficiency`；不消耗随机流）
@@ -477,6 +483,9 @@ impl MatsuriGame {
             plan: TurnPlan::default(),
             forced_rest: false,
             career_failed: false,
+            turn_end_settled_turn: None,
+            advice_window_settled: None,
+            evolution_hint_applied: false,
             fatigue_recovery: false,
             hint_carry: 0.0,
             check_points: [CheckPointResult::NotReached; 3],
@@ -703,6 +712,32 @@ impl MatsuriGame {
             .filter(|turn| free.mask.contains_turn(*turn))
             .count() as u32;
         Some((need, left))
+    }
+
+    /// 本回合是否为自选比赛义务区间的截止回合（`End` 判定点）
+    #[must_use]
+    pub fn free_race_deadline_this_turn(&self) -> bool {
+        self.base
+            .uma
+            .free_races
+            .iter()
+            .any(|free| free.end_turn as i32 == self.turn)
+    }
+
+    /// 标记本回合 `End` 已在局面之外结算（在线帧已含発表会 / 合宿 Lv / 义务奖励 /
+    /// 教诲窗口 / T66 hint 的结果时调用）：rollout 再进 `End` 只推进回合，不重复入账。
+    pub fn mark_end_settled(&mut self) {
+        self.turn_end_settled_turn = Some(self.turn);
+        self.advice_window_settled = Some((self.turn, self.plan.advice_window.unwrap_or(usize::MAX)));
+        if self.turn == 66 {
+            self.evolution_hint_applied = true;
+        }
+    }
+
+    /// 本回合 `End` 是否已结算（模拟内结算或在线帧外部结算）
+    #[must_use]
+    pub fn end_already_settled(&self) -> bool {
+        self.turn_end_settled_turn == Some(self.turn)
     }
 
     /// 自选比赛最后期限：剩余需打场数 ≥ 剩余可赛回合数时只有比赛能避免育成失败
@@ -1015,6 +1050,9 @@ impl MatsuriGame {
             plan: self.plan,
             forced_rest: self.forced_rest,
             career_failed: self.career_failed,
+            turn_end_settled_turn: self.turn_end_settled_turn,
+            advice_window_settled: self.advice_window_settled,
+            evolution_hint_applied: self.evolution_hint_applied,
             fatigue_recovery: self.fatigue_recovery,
             hint_carry: self.hint_carry,
             check_points: self.check_points,

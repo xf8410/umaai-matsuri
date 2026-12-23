@@ -245,9 +245,11 @@ impl Game for MatsuriGame {
                     );
                 }
             }
-            // ③ 事件羁绊归属（红点 / 点击 / 出行 / 友人事件等带羁绊值）
+            // ③ 事件羁绊归属（红点 / 点击 / 出行 / 友人事件等带羁绊值）：
+            // 已知归属事件只认中央绑定表（901→理事长、902→记者、友人链→吾妻、
+            // 102/卡事件→触发卡），不走引擎兜底防错记吾妻；无明确人头跳过。
             if result.value.friendship != 0
-                && let Some(person_index) = self.base.event_person_target(event, &self.persons)
+                && let Some(person_index) = self.event_friendship_target(event)
             {
                 self.base
                     .add_friendship(&mut self.persons, person_index, result.value.friendship);

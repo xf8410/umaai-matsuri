@@ -16,7 +16,7 @@ use rand::Rng;
 use rand::seq::IndexedRandom;
 use umaai_core::gamedata::{ActionValue, EventData, TriggerType};
 use umaai_core::{Data, Ill};
-use umasim::game::{FriendOutState, Game, sample_bucket};
+use umasim::game::{FriendOutState, Game, PersonType, sample_bucket};
 
 use super::{MatsuriGame, PersonOrigin};
 use crate::diag;
@@ -27,6 +27,26 @@ pub(crate) const KENSAN_EVENT_ID: u32 = 400015106;
 pub(crate) const EXTRA_TRAIN_EVENT_ID: u32 = 102;
 /// 友人（吾妻）出行解锁事件 ID（`809052004` 求むるは、新たな書）
 pub(crate) const FRIEND_OUT_EVENT_ID: u32 = 809052004;
+/// 理事长点击事件 ID（引擎系统事件 `yayoi_click`，羁绊归理事长）
+pub(crate) const YAYOI_CLICK_EVENT_ID: u32 = 901;
+/// 记者点击事件 ID（引擎系统事件 `reporter_click`，羁绊归记者）
+pub(crate) const REPORTER_CLICK_EVENT_ID: u32 = 902;
+/// 友人（吾妻）链全部事件 ID：首次 / 点击 / 出行解锁 / 正月 / 出行 1–5 段 / 结局。
+/// 羁绊一律归吾妻人头；离线生成与在线还原都必须绑，不得靠引擎兜底猜。
+pub(crate) const FRIEND_EVENT_IDS: [u32; 10] = [
+    809052001, // first 首次
+    809052032, // click 训练后点击
+    809052004, // out 出行解锁
+    809052021, // newyear 正月
+    809052011, // 出行第 1 段
+    809052012, // 出行第 2 段
+    809052013, // 出行第 3 段
+    809052014, // 出行第 4 段
+    809052015, // 出行第 5 段
+    809052023, // end 结局（无羁绊值，仍绑归属防兜底误记）
+];
+/// 支援卡连续事件 ID（羁绊归触发的那张卡；无明确人头时不得兜底到友人）
+pub(crate) const CARD_EVENT_IDS: [u32; 3] = [8001, 8002, 8003];
 
 /// 全局只读事件概率与固定事件索引缓存（首次初始化，热路径零 HashMap 查找与全表扫描）
 pub(crate) struct CachedEventData {
@@ -141,7 +161,9 @@ impl MatsuriGame {
                 && let Some(event) = data.events.friend_events.get("out")
             {
                 diag!("【事件链】T{} 友人出行解锁 #{}", turn, event.id);
-                return vec![event.clone()];
+                let mut event = event.clone();
+                self.bind_event_person(&mut event);
+                return vec![event];
             }
         }
         // ④ 一般随机事件分布（支援卡连续 / 马娘 / 掉心情）
@@ -166,12 +188,19 @@ impl MatsuriGame {
                 let Some(&person_index) = buf[..len].choose(rng) else {
                     return vec![];
                 };
-                self.base
+                // 卡连续事件羁绊归触发卡：引擎生成结果未必带 person_index，显式绑之
+                match self
+                    .base
                     .generate_card_event(person_index as i32, rng)
                     .ok()
                     .flatten()
-                    .into_iter()
-                    .collect()
+                {
+                    Some(mut event) => {
+                        event.person_index = Some(person_index as i32);
+                        vec![event]
+                    }
+                    None => vec![],
+                }
             }
             1 => self
                 .base
@@ -223,7 +252,9 @@ impl MatsuriGame {
             && let Some(event) = data.events.friend_events.get("newyear")
         {
             diag!("【事件链】T{} 友人正月 #{}", self.turn(), event.id);
-            events.push(event.clone());
+            let mut event = event.clone();
+            self.bind_event_person(&mut event);
+            events.push(event);
         }
     }
 
@@ -238,7 +269,9 @@ impl MatsuriGame {
             if self.base.friend.out_state == FriendOutState::AfterUnlock
                 && let Some(event) = data.events.friend_events.get("end")
             {
-                self.unresolved_events.push(event.clone());
+                let mut event = event.clone();
+                self.bind_event_person(&mut event);
+                self.unresolved_events.push(event);
             }
             if let Ok(event) = data.system_event("ending") {
                 self.unresolved_events.push(event.clone());
@@ -362,6 +395,74 @@ impl MatsuriGame {
         None
     }
 
+    /// 事件羁绊归属绑定（生成 / 在线还原共用）：按事件 ID 定人头，写回 `person_index`
+    ///
+    /// - 追加稽古 `400015106` / 理事长点击 `901` → 理事长（帧实证结算槽为理事长，
+    ///   文案「吾妻の絆」只是显示名，见 YAYOI-AZUSA 核查）；
+    /// - 记者点击 `902` → 记者；
+    /// - 友人链 10 事件 → 吾妻；
+    /// - 追加訓練 `102` / 卡连续事件 `8001–8003` → 触发的那张卡：已有合法
+    ///   `person_index` 时保留；`102` 在线还原时若上次训练位只有一名编组卡担当，
+    ///   唯一确定则绑之；多名 / 无名候选时保持 `None`（帧无目标字段，不可猜），
+    ///   结算侧据此跳过羁绊而非兜底错记吾妻。
+    pub(crate) fn bind_event_person(&self, event: &mut EventData) {
+        let target = match event.id {
+            KENSAN_EVENT_ID | YAYOI_CLICK_EVENT_ID => {
+                self.person_index_of_type(PersonType::Yayoi)
+            }
+            REPORTER_CLICK_EVENT_ID => self.person_index_of_type(PersonType::Reporter),
+            id if FRIEND_EVENT_IDS.contains(&id) => self.friend_person_index(),
+            EXTRA_TRAIN_EVENT_ID => self
+                .valid_event_person(event)
+                .or_else(|| self.unique_last_train_card()),
+            id if CARD_EVENT_IDS.contains(&id) => self.valid_event_person(event),
+            _ => return,
+        };
+        event.person_index = target.map(|index| index as i32);
+    }
+
+    /// 事件自带 `person_index` 是否指向现有人头
+    fn valid_event_person(&self, event: &EventData) -> Option<usize> {
+        event
+            .person_index
+            .and_then(|index| usize::try_from(index).ok())
+            .filter(|index| *index < self.persons.len())
+    }
+
+    /// 上次训练位上唯一的编组卡担当（追加訓練在线归属的唯一确定情形）
+    fn unique_last_train_card(&self) -> Option<usize> {
+        let train = self.base.last_train?;
+        let row = self.base.distribution.get(train)?;
+        let mut cards = row.iter().filter_map(|index| {
+            let index = usize::try_from(*index).ok()?;
+            self.persons
+                .get(index)
+                .filter(|person| person.origin == PersonOrigin::Card)
+                .map(|_| index)
+        });
+        let first = cards.next()?;
+        cards.next().is_none().then_some(first)
+    }
+
+    /// 事件羁绊结算目标（`apply_event` 用）：已知归属事件只认绑定表，
+    /// 不走引擎 `event_person_target` 兜底（兜底可能把 102/901 错记吾妻）；
+    /// 102 / 卡事件无明确人头时返回 `None` 跳过羁绊（丢失优于错记）；
+    /// 其余事件保持引擎兜底。
+    pub(crate) fn event_friendship_target(&self, event: &EventData) -> Option<usize> {
+        match event.id {
+            KENSAN_EVENT_ID | YAYOI_CLICK_EVENT_ID => {
+                self.person_index_of_type(PersonType::Yayoi)
+            }
+            REPORTER_CLICK_EVENT_ID => self.person_index_of_type(PersonType::Reporter),
+            id if FRIEND_EVENT_IDS.contains(&id) => self.friend_person_index(),
+            EXTRA_TRAIN_EVENT_ID => self
+                .valid_event_person(event)
+                .or_else(|| self.unique_last_train_card()),
+            id if CARD_EVENT_IDS.contains(&id) => self.valid_event_person(event),
+            _ => self.base.event_person_target(event, &self.persons),
+        }
+    }
+
     /// 研鑽「追加の稽古」：推入剧本事件（`400015106`，训练员选择上 / 下档）
     pub(crate) fn trigger_kensan_event(&mut self, train: usize) -> Result<()> {
         let event = self
@@ -372,10 +473,8 @@ impl MatsuriGame {
             .cloned()
             .ok_or_else(|| anyhow!("剧本事件缺行: 追加の稽古 {KENSAN_EVENT_ID}"))?;
         let mut event = event;
-        // 上档的理事长羁绊 +5 归到理事长人头（引擎按 `person_index` 定位事件归属）
-        event.person_index = self
-            .person_index_of_type(umasim::game::PersonType::Yayoi)
-            .map(|index| index as i32);
+        // 上档的理事长羁绊 +5 归到理事长人头（中央归属表）
+        self.bind_event_person(&mut event);
         diag!(
             "【追加稽古】T{} 训练#{} 推入事件 #{}",
             self.turn(),
@@ -388,9 +487,10 @@ impl MatsuriGame {
 
     /// turn 66（Senior 10 月前半行动后）进化技能记账：只记 `hint_level + 1`
     pub(crate) fn apply_evolution_hint(&mut self) {
-        if self.turn() != 66 {
+        if self.turn() != 66 || self.evolution_hint_applied {
             return;
         }
+        self.evolution_hint_applied = true;
         self.uma_mut().add_value(&ActionValue {
             hint_level: 1,
             ..Default::default()
@@ -781,6 +881,45 @@ mod tests {
             });
         }
         assert_eq!(game.event_log.len(), crate::game::EVENT_LOG_CAPACITY);
+    }
+
+    /// 羁绊归属表：901→理事长、902→记者、友人链→吾妻；102/卡事件无明确
+    /// 人头时不兜底（返回 None 跳过），有明确人头时保留。
+    #[test]
+    fn event_friendship_attribution_table() {
+        let game = sample_game();
+        let yayoi = game
+            .person_index_of_type(PersonType::Yayoi)
+            .expect("理事长人头");
+        let reporter = game
+            .person_index_of_type(PersonType::Reporter)
+            .expect("记者人头");
+        let friend = game.friend_person_index().expect("吾妻人头");
+        let mk = |id: u32| EventData::from_action_value(id, "归属测试", &Default::default());
+        assert_eq!(game.event_friendship_target(&mk(901)), Some(yayoi));
+        assert_eq!(game.event_friendship_target(&mk(902)), Some(reporter));
+        assert_eq!(
+            game.event_friendship_target(&mk(KENSAN_EVENT_ID)),
+            Some(yayoi)
+        );
+        for id in FRIEND_EVENT_IDS {
+            assert_eq!(
+                game.event_friendship_target(&mk(id)),
+                Some(friend),
+                "友人链 {id} 应归吾妻"
+            );
+            let mut event = mk(id);
+            game.bind_event_person(&mut event);
+            assert_eq!(event.person_index, Some(friend as i32), "友人链 {id} 绑定");
+        }
+        // 102 / 卡事件：无 person_index 且无唯一候选 → None（不得错记吾妻）
+        assert_eq!(game.event_friendship_target(&mk(102)), None);
+        for id in CARD_EVENT_IDS {
+            assert_eq!(game.event_friendship_target(&mk(id)), None);
+            let mut event = mk(id);
+            event.person_index = Some(0);
+            assert_eq!(game.event_friendship_target(&event), Some(0));
+        }
     }
 
     /// turn 66 进化技能：只记 hint_level +1；其他回合不记

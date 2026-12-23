@@ -539,7 +539,7 @@ impl<'a> Model<'a> {
     }
 
     /// 惰性构造教诲分配专用统计（窗口级 horizon + 合宿/URA 排练占比 + 五维上限余量；仅在教诲窗口执行）
-    fn build_advice_ctx(&self) -> AdviceCtx {
+    pub(crate) fn build_advice_ctx(&self) -> AdviceCtx {
         let turn = self.game.turn();
         let next_window = self
             .game
@@ -621,6 +621,25 @@ impl<'a> Model<'a> {
             let rem = (limit - uma.five_status[act]).max(0);
             f64::from(rem) / f64::from(limit)
         });
+        // 稽古份额：玩家会优先排练 gauge 未满 / Lv 未满 / 担当多的演目；
+        // 满槽（gauge 已满可亮起）与满级演目权重压低，不再五演目均摊。
+        let gauge_max = f64::from(self.game.act_gauge_max().max(1));
+        let level_cap = f64::from(self.game.act_level_cap().max(1));
+        let keiko_weight: [f64; 5] = std::array::from_fn(|act| {
+            let gauge_gap =
+                ((gauge_max - f64::from(self.game.acts.gauge[act])) / gauge_max).clamp(0.0, 1.0);
+            let level_gap =
+                ((level_cap - f64::from(self.game.acts.level[act])) / level_cap).clamp(0.0, 1.0);
+            // 无担当演目稽古无人携带教诲，权重只留地板（合宿被迫排练的残差）
+            let staff_factor = if persons[act] > 0.0 { 1.0 } else { 0.05 };
+            (0.15 + gauge_gap + level_gap + share[act]) * staff_factor
+        });
+        let keiko_total: f64 = keiko_weight.iter().sum();
+        let keiko_share: [f64; 5] = if keiko_total > 0.0 {
+            keiko_weight.map(|weight| weight / keiko_total)
+        } else {
+            [0.2; 5]
+        };
         AdviceCtx {
             horizon,
             train_turns,
@@ -634,6 +653,7 @@ impl<'a> Model<'a> {
             unbonded_cards,
             native_cards,
             rem_ratio,
+            keiko_share,
         }
     }
 
@@ -662,6 +682,35 @@ impl<'a> Model<'a> {
                 for (source, cell) in row.iter_mut().enumerate() {
                     let effect = self.game.advice_effect_of(source, level);
                     *cell = self.slot_value(&effect, act, &actx);
+                }
+            }
+        }
+        // 物理封顶（蒸馏头与手写 slot_value 同口径）：无担当演目教诲永不触发，
+        // 纯得意率/纯灵感槽落 0 编组卡演目严格零收益——头矩阵估平不得给正分，
+        // 压到 ≤0 让优化器按机会成本停车，而非被虚高分吸走好教诲。
+        for (act, row) in slot.iter_mut().enumerate() {
+            let level = self.game.acts.level[act].clamp(1, 10) as usize;
+            for (source, cell) in row.iter_mut().enumerate() {
+                let effect = self.game.advice_effect_of(source, level);
+                let pure_card_effect = (effect.deyilv > 0 || effect.hint_rate > 0)
+                    && effect.relationship_gain == 0
+                    && effect.non_friend_training_effect == 0
+                    && !effect.support_assist
+                    && effect.keiko_vital_cost_drop == 0
+                    && effect.main_gain == 0
+                    && effect.status_limit == 0
+                    && effect.kensan_rate == 0
+                    && effect.cooperate_friendship == 0
+                    && effect.cooperate_split == 0
+                    && effect.fail_vital_threshold.is_none()
+                    && effect.keiko_training_effect == 0
+                    && effect.dual_sub_gain == 0
+                    && effect.keiko_main_bonus == 0
+                    && effect.camp_extra_person == 0
+                    && effect.keiko_friendship == 0
+                    && effect.keiko_hint_level == 0;
+                if actx.persons[act] <= 0.0 || (pure_card_effect && actx.cards[act] <= 0.0) {
+                    *cell = cell.min(0.0);
                 }
             }
         }
@@ -1504,24 +1553,49 @@ impl<'a> Model<'a> {
     }
 
     /// 单个教诲槽在指定演目上的估值（按演目担当人数、支援卡数、轴权重与上限余量物理折算）
-    fn slot_value(&self, effect: &AdviceSlotEffect, act: usize, actx: &AdviceCtx) -> f64 {
+    ///
+    /// 物理纪律（OTHER-BUGS 高危 3）：教诲由担当人头携带，无担当演目永不触发 →
+    /// 严格 0（旧版 `staff=max(persons,1)` 给无人演目正分）；逐项按机制折算：
+    /// 101 看未满羁绊卡、201 看本职卡、301 按回合掷红点（非训练次数）、
+    /// 401 看助力存量、501 看稽古体力符号、601 主增益含稽古、701 按真实
+    /// 掷骰率×兑现概率、801 分身按 horizon、901 按训练位失败倾向（智力位近零）。
+    pub(crate) fn slot_value(
+        &self,
+        effect: &AdviceSlotEffect,
+        act: usize,
+        actx: &AdviceCtx,
+    ) -> f64 {
+        let persons = actx.persons[act];
+        if persons <= 0.0 {
+            return 0.0;
+        }
         let train = self.act_train_est(act, actx);
         let keiko = self.act_keiko_est(act, actx);
         let friend = Self::friend_training_prob(act, actx);
         let non_friend = 1.0 - friend;
-        let persons = actx.persons[act];
-        let staff = persons.max(1.0);
+        let staff = persons;
         let cards = actx.cards[act];
         let card_factor = if cards > 0.0 {
             0.5 + 0.5 * cards.min(2.0)
         } else {
             0.15
         };
+        // 未满羁绊（<80）卡占比：羁绊类效果对已满卡无边际
+        let unbonded_factor = if cards > 0.0 {
+            (actx.unbonded_cards[act] / cards).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        // 本职卡全额、非本职卡折算：得意率只抬本职轴落位
+        let native = actx.native_cards[act].min(cards);
+        let deyilv_cards = native + 0.35 * (cards - native).max(0.0);
         let stat_w = self.cfg.status_weights[act].clamp(0.15, 1.5);
         let headroom = actx.headroom[act];
         // 训练值类（按参与担当数与轴价值叠乘；得意率与灵感率仅作用于编组支援卡）
         let mut train_value = 0.0;
-        train_value += f64::from(effect.main_gain) * 0.6 * train * staff * stat_w * headroom;
+        // 601 特化主增益：普通训练与稽古都吃主基础 +N%（旧版只乘 train 漏稽古）
+        train_value +=
+            f64::from(effect.main_gain) * 0.6 * (train + keiko) * staff * stat_w * headroom;
         train_value += f64::from(effect.non_friend_training_effect)
             * 0.6
             * (train + keiko)
@@ -1530,29 +1604,65 @@ impl<'a> Model<'a> {
             * card_factor;
         train_value +=
             f64::from(effect.dual_sub_gain) * 0.35 * (train + keiko * 0.5) * staff * card_factor;
-        train_value += f64::from(effect.deyilv) / 50.0 * 3.0 * train * cards;
-        train_value += f64::from(effect.hint_rate) / 80.0 * 0.5 * train * cards;
+        // 201 得意率：只对编组卡有效且本职卡全额（0 卡严格 0，guest 不吃得意率）
+        train_value += f64::from(effect.deyilv) / 50.0 * 3.0 * train * deyilv_cards;
+        // 301 灵感率：每回合分布掷红点，与点不点该训练无关 → 按 horizon 而非
+        // train 次数；卡数饱和（sqrt）且已满羁绊卡红点边际低
+        train_value += f64::from(effect.hint_rate) / 80.0
+            * 0.25
+            * actx.horizon
+            * cards.sqrt()
+            * (0.5 + 0.5 * unbonded_factor);
         let mut value = train_value * self.advice.train;
         // 稽古类（按窗口内预计排练次数、参与人数与卡位有效度折算）
         let mut keiko_value = 0.0;
         keiko_value += f64::from(effect.keiko_main_bonus) * 0.6 * keiko * staff * stat_w * headroom;
         keiko_value += f64::from(effect.keiko_training_effect) * 0.6 * keiko * staff * card_factor;
-        keiko_value += f64::from(effect.keiko_vital_cost_drop) * 0.4 * keiko * staff;
-        keiko_value += f64::from(effect.keiko_friendship) * 0.6 * keiko * cards * friend;
-        keiko_value += f64::from(effect.keiko_hint_level) * 4.0 * keiko * cards;
+        // 501 体力打折只对负体力稽古生效：智力位稽古 +5 体力本演目零收益，
+        // 只剩担当参加其他演目稽古的跨演目溢出（小系数），不得与 -25 位同价
+        let keiko_vital = self.keiko_vital_cost(act);
+        let vital_factor = 0.1 + 0.9 * (f64::from(-keiko_vital).max(0.0) / 25.0).clamp(0.0, 1.0);
+        keiko_value +=
+            f64::from(effect.keiko_vital_cost_drop) * 0.4 * keiko * staff * vital_factor;
+        // 稽古羁绊 / 灵感饱和：已满羁绊卡无边际，灵感按卡数饱和而非线性
+        keiko_value += f64::from(effect.keiko_friendship)
+            * 0.6
+            * keiko
+            * cards
+            * friend
+            * unbonded_factor;
+        keiko_value += f64::from(effect.keiko_hint_level)
+            * 4.0
+            * keiko
+            * (cards / (cards + 1.0))
+            * (0.5 + 0.5 * unbonded_factor);
         value += keiko_value * self.advice.keiko;
-        // 羁绊 / 协力（吃卡数权重）
-        value += (f64::from(effect.relationship_gain) * 2.0 * (train + keiko) * card_factor
-            + f64::from(effect.cooperate_friendship) * 0.6 * (train + keiko) * cards * friend)
+        // 羁绊 / 协力（吃卡数权重）：101 絆增益只对未满羁绊卡有边际，
+        // 全满时归零（旧版不看未满卡数）；801 协力羁绊同理饱和
+        value += (f64::from(effect.relationship_gain)
+            * 2.0
+            * (train + keiko)
+            * card_factor
+            * unbonded_factor
+            + f64::from(effect.cooperate_friendship)
+                * 0.6
+                * (train + keiko)
+                * cards
+                * friend
+                * unbonded_factor)
             * self.advice.card;
-        // 分身 / 合宿额外人（吃担当数权重）
-        value += (f64::from(effect.cooperate_split) * persons * 4.0
+        // 分身 / 合宿额外人：801 分身是每回合额外登场处数，按 horizon 计
+        // （旧版平给与窗口长度无关）；合宿额外人按合宿回合计
+        value += (f64::from(effect.cooperate_split) * persons * actx.horizon * 0.35
             + f64::from(effect.camp_extra_person) * persons * actx.camp_turns * 2.5)
             * self.advice.npc;
-        // 研习（701 追加排练：每回合共通掷骰一次，该演目任意担当在场即触发）
-        let kensan_hit_prob = 1.0 - 0.82_f64.powf(persons);
+        // 研习（701）：真实机制为每回合按 rate% 掷骰一次（roll_kensan），
+        // 掷中后须点含该演目担当的训练才兑现 → 兑现概率随担当在场与该演目
+        // 训练份额；旧版 1-0.82^persons 为自创概率。事件值约 SP+20/羁绊+5 档。
+        let kensan_redeem = (persons / (persons + 1.0))
+            * ((actx.share[act] * 5.0).clamp(0.0, 1.5) / 1.5);
         value += f64::from(effect.kensan_rate) / 100.0
-            * kensan_hit_prob
+            * kensan_redeem
             * actx.horizon
             * 22.0
             * self.advice.level;
@@ -1568,21 +1678,57 @@ impl<'a> Model<'a> {
             * headroom
             * (train * 0.4 + keiko * 1.2)
             * status_limit_w;
-        // 助力支撑（401）：非友情训练与排练的保底增益
+        // 助力支撑（401）：「助力の支え」存量型保底，与是否友情训练无关
+        // （旧版误乘 non_friend）；已有存量时边际递减（旧版不看存量）
         if effect.support_assist {
             let assist_w = if self.advice.assist > 0.0 {
                 self.advice.assist
             } else {
                 1.5
             };
-            value += (train + keiko) * non_friend * staff * card_factor * assist_w;
+            let stock_factor = 1.0 / (1.0 + f64::from(self.game.assist_support_left.max(0)));
+            value += (train + keiko) * staff * card_factor * assist_w * stock_factor;
         }
-        // 不屈（901）：按免失败覆盖区间与担当人数折算（高 Lv 低门槛更有价值，且不抢占主属性卡位）
+        // 不屈（901）：免失败只在真会失败的训练位有价值——智力位失败率近零
+        // （501 同型物理零，只剩跨位溢出小系数）；且随该演目训练份额与
+        // 当前体力（体力高本就不失败）折算，旧版只看担当人数平给。
         if let Some(threshold) = effect.fail_vital_threshold {
             let cover = (1.0 - f64::from(threshold) / 50.0).clamp(0.1, 1.0);
-            value += cover * staff * actx.horizon * 0.5;
+            let train_index = self
+                .game
+                .data
+                .acts
+                .get(act)
+                .map_or(act, |row| row.train);
+            let fail_propensity = if train_index == 4 { 0.05 } else { 1.0 };
+            let vital_factor =
+                (1.0 - f64::from(self.game.uma().vital) / 120.0).clamp(0.2, 1.0);
+            let share_factor = (actx.share[act] * 5.0).clamp(0.0, 1.5) / 1.5;
+            value += cover
+                * staff
+                * actx.horizon
+                * 0.5
+                * fail_propensity
+                * vital_factor
+                * share_factor;
         }
         value
+    }
+
+    /// 该演目稽古的体力变化（负 = 消耗；智力位为正。时期档与结算同口径：T23 起 classic）
+    fn keiko_vital_cost(&self, act: usize) -> i32 {
+        let train = self
+            .game
+            .data
+            .acts
+            .get(act)
+            .map_or(act, |row| row.train);
+        let rows = if self.game.turn() >= 23 {
+            &self.game.data.training.keiko.classic
+        } else {
+            &self.game.data.training.keiko.junior
+        };
+        rows.get(train).map_or(-25, |row| row[6])
     }
 
     /// 预计该演目训练位上的普通训练次数（含达标急迫加权）
@@ -1591,10 +1737,10 @@ impl<'a> Model<'a> {
         actx.train_turns * actx.share[act] * (1.0 + self.advice.milestone * urgency)
     }
 
-    /// 预计该演目的稽古次数（合宿均摊 + 亮起排练）
+    /// 预计该演目的稽古次数（按 gauge / Lv 缺口与担当分布份额分配，不再五均摊）
     fn act_keiko_est(&self, act: usize, actx: &AdviceCtx) -> f64 {
         let urgency = self.act_urgency(act, actx);
-        actx.keiko_turns / 5.0 * (1.0 + self.advice.milestone * urgency)
+        actx.keiko_turns * actx.keiko_share[act] * (1.0 + self.advice.milestone * urgency)
     }
 
     /// 该演目训练触发友情（彩圈）的粗略概率（用于「非友情」条件的期望）

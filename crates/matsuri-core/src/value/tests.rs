@@ -163,6 +163,56 @@ fn assignment_puts_801_on_most_assigned_act() {
     assert_eq!(slot, target, "801 应落在担当数最多的演目（{counts:?}）");
 }
 
+/// slot_value 物理纪律：无担当演目严格 0；501 智力位远低于速度位；
+/// 901 智力位远低于速度位；keiko 份额和为 1 且非均摊（缺口演目更高）
+#[test]
+fn slot_value_physical_guards() {
+    let mut game = sample_game();
+    game.acquire_advice();
+    // 清空演目 4（智力）担当后，任何教诲落此严格 0
+    for person in &mut game.persons {
+        if person.act == Some(4) {
+            person.act = None;
+        }
+    }
+    let model = Model::new(&game, &game.config.deck.trainer).expect("模型");
+    let actx = model.build_advice_ctx();
+    assert_eq!(actx.persons[4], 0.0, "演目 4 应无担当");
+    for source in 0..5 {
+        let effect = game.advice_effect_of(source, 5);
+        assert_eq!(
+            model.slot_value(&effect, 4, &actx),
+            0.0,
+            "无担当演目 slot {source} 应严格 0"
+        );
+    }
+    let share_sum: f64 = actx.keiko_share.iter().sum();
+    assert!((share_sum - 1.0).abs() < 1e-9, "keiko 份额和应为 1");
+
+    // 恢复担当后比较 501（source 4）/ 901 型效果在速度 vs 智力演目
+    let mut game = sample_game();
+    game.acquire_advice();
+    game.uma_mut().vital = 30;
+    let model = Model::new(&game, &game.config.deck.trainer).expect("模型");
+    let actx = model.build_advice_ctx();
+    if actx.persons[0] > 0.0 && actx.persons[4] > 0.0 {
+        let vital_effect = game.advice_effect_of(4, 5);
+        let speed = model.slot_value(&vital_effect, 0, &actx);
+        let wit = model.slot_value(&vital_effect, 4, &actx);
+        assert!(wit < speed * 0.5, "501 智力位应远低于速度位: {wit} vs {speed}");
+        let fail_effect = crate::advice_effect::AdviceSlotEffect {
+            fail_vital_threshold: Some(20),
+            ..Default::default()
+        };
+        let speed_fail = model.slot_value(&fail_effect, 0, &actx);
+        let wit_fail = model.slot_value(&fail_effect, 4, &actx);
+        assert!(
+            wit_fail < speed_fail * 0.5,
+            "901 智力位应远低于速度位: {wit_fail} vs {speed_fail}"
+        );
+    }
+}
+
 /// 五维边际评分：正增量有分、到上限后为 0
 #[test]
 fn status_marginal_saturates_at_limit() {

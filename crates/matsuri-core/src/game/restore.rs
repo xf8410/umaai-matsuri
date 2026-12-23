@@ -247,12 +247,10 @@ impl MatsuriGame {
         if let Some(id) = story_id.filter(|id| *id > 0) {
             match pending {
                 Some(mut event) => {
-                    // 研鑽「追加の稽古」上档的理事长羁绊 +5 归到理事长人头（与离线 `trigger_kensan_event` 同口径）
-                    if event.id == super::event::KENSAN_EVENT_ID {
-                        event.person_index = game
-                            .person_index_of_type(umasim::game::PersonType::Yayoi)
-                            .map(|index| index as i32);
-                    }
+                    // 羁绊归属中央绑定（与离线生成同口径）：追加稽古/901→理事长、
+                    // 902→记者、友人链→吾妻、102 唯一卡担当→该卡；卡事件与多候选
+                    // 102 帧无目标字段保持 None，结算跳过羁绊而非兜底错记吾妻。
+                    game.bind_event_person(&mut event);
                     match game
                         .base
                         .unresolved_events

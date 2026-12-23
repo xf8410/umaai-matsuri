@@ -398,6 +398,11 @@ impl OnlineSession {
                 // 已结算 End；并把当前事件放进队列，激活事件搜索（决策点帧本队为空）。
                 let mut search_game = game.clone();
                 search_game.stage = online::event_stage(&game, &frame);
+                if search_game.stage == Stage::End {
+                    // 帧已含本回合 End 结算结果：标记后 rollout 再进 End 只推进回合，
+                    // 不重复合宿 Lv / 义务奖励 / 教诲窗口 / T66 hint
+                    search_game.mark_end_settled();
+                }
                 search_game.set_pending_events(vec![event.clone()]);
                 let mut rng =
                     StdRng::seed_from_u64(online::decision_seed(self.master, &game, Route::Event)?);
