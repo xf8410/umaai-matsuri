@@ -19,6 +19,13 @@ use crate::diag;
 impl MatsuriGame {
     /// 回合末剧本结算（在合宿计数之后、求解器推进回合之前调用）
     pub(crate) fn settle_turn_end(&mut self) -> Result<()> {
+        // 幂等守卫：同一回合重跑 End（在线事件已在 End 后、rollout 再进 End，或
+        // finish_root_stage 与 stage_body 双跑）不得重复合宿 Lv / 义务奖励 / 発表会奖励。
+        // 先标记再结算：中途出错重试也不双记（半态由调用方丢弃局面）。
+        if self.turn_end_settled_turn == Some(self.turn()) {
+            return Ok(());
+        }
+        self.turn_end_settled_turn = Some(self.turn());
         // 1) 発表会 / 本番（turn 23 / 47 / 67 的 End）
         if let Some(index) = self.plan.check_point {
             self.settle_check_point(index);
@@ -187,6 +194,11 @@ impl MatsuriGame {
         if window == 0 {
             return Ok(());
         }
+        // 幂等守卫：同一窗口重跑 End 不得再融合 / 再决策分配（覆盖已选分配）
+        if self.advice_window_settled == Some((self.turn(), window)) {
+            return Ok(());
+        }
+        self.advice_window_settled = Some((self.turn(), window));
         // 融合窗口（turn 23 / 47）先补融合，再让 Trainer 选 5 槽分配；改派窗口（11 / 35 / 59）只做分配
         // 开启 `[search].dynamic_fusion` 时把全部合法融合组合交给 Trainer 决策；默认保持静态预设路径不变
         if self.is_fusion_window(window) {
@@ -434,12 +446,14 @@ impl MatsuriGame {
             .ok_or_else(|| anyhow!("出行资产缺行：card_id={card_id}, story_step={}", step + 1))?;
         // 先完成全部校验，再写状态：缺行时不留下「已用一段 / 已加 Lv」的半态
         let key = (step + 1).to_string();
-        let event = Data::get()?
+        let mut event = Data::get()?
             .events
             .friend_events
             .get(&key)
             .cloned()
             .ok_or_else(|| anyhow!("友人出行段事件缺行: friend_events[{key}]"))?;
+        // 出行段事件羁绊归吾妻（中央归属表，离线生成即绑）
+        self.bind_event_person(&mut event);
         self.base.friend.out_used[step] = true;
         self.add_lowest_act_level(add_level);
         self.gain_lowest_act_gauge(self.data.rules.act_gauge_gain.other);
@@ -591,6 +605,40 @@ mod tests {
         game.plan.camp_level_up = true;
         game.settle_turn_end().expect("结算失败");
         assert_eq!(game.acts.level, [2, 3, 4, 5, 6], "合宿结束全演目 Lv+1");
+    }
+
+    /// End 重跑幂等：合宿 Lv / 発表会奖励只记一次（在线事件在 End 后 rollout 再进 End）
+    #[test]
+    fn settle_turn_end_is_idempotent() {
+        let mut game = crate::testing::sample_game();
+        game.acts.level = [3, 3, 3, 3, 3];
+        game.plan.camp_level_up = true;
+        game.plan.check_point = Some(0);
+        game.settle_turn_end().expect("首次结算");
+        let levels = game.acts.level;
+        let status = game.uma().five_status;
+        let sp = game.uma().skill_pt;
+        let events = game.unresolved_events.len();
+        game.settle_turn_end().expect("重跑结算");
+        assert_eq!(game.acts.level, levels, "合宿 Lv 不得双记");
+        assert_eq!(game.uma().five_status, status, "発表会奖励不得双记");
+        assert_eq!(game.uma().skill_pt, sp, "発表会 SP 不得双记");
+        assert_eq!(game.unresolved_events.len(), events, "义务奖励不得双推");
+    }
+
+    /// 在线帧已含 End 结果时 mark_end_settled 后重跑不入账；T66 hint 只记一次
+    #[test]
+    fn mark_end_settled_blocks_rerun_and_hint_once() {
+        let mut game = crate::testing::sample_game();
+        game.turn = 66;
+        game.plan.camp_level_up = true;
+        game.acts.level = [2; 5];
+        game.mark_end_settled();
+        game.settle_turn_end().expect("已结算重跑");
+        assert_eq!(game.acts.level, [2; 5], "外部已结算不得再 +1");
+        let hint = game.uma().total_hints;
+        game.apply_evolution_hint();
+        assert_eq!(game.uma().total_hints, hint, "T66 hint 已记不得双记");
     }
 
     /// turn 2 的首次授予在 Begin 阶段完成，End 的窗口 0 不再授予（保持训练员 = 不重排）

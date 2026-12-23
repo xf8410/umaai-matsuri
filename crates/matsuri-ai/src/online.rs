@@ -167,13 +167,25 @@ pub fn advice_stage(game: &MatsuriGame) -> Stage {
 
 /// 在线事件搜索的根阶段
 ///
-/// 回合初事件在 `Begin`；训练后事件在 `AfterTrain`；本回合発表会 / 本番已结算的
-/// `End` 事件才落 `End`。
+/// 回合初事件在 `Begin`；训练后事件在 `AfterTrain`；训练后且本回合带 `End`
+/// 一次性结算点（発表会 / 本番已结算、合宿结束全演目 Lv+1、自选比赛义务截止、
+/// 教诲窗口 1–5、T66 进化 hint）的事件落 `End`，并由调用方 `mark_end_settled`
+/// 标记帧内已含结算结果——否则 rollout 从 `AfterTrain` 再进 `End` 会把合宿 Lv /
+/// 义务奖励 / 教诲融合分配 / hint 重复入账（発表会此前有守卫、其余没有）。
+///
+/// 取舍（如实标注）：帧无「End 前 / 后」显式字段，上述回合训练后、End 结算前的
+/// 事件会被一并判 `End`，rollout 跳过本回合结算（少记一次）而非双记；双记直接
+/// 污染演目 Lv 与奖励，危害大于少记。待插件透传阶段字段后应改显式判定。
 #[must_use]
 pub fn event_stage(game: &MatsuriGame, frame: &ParsedFrame) -> Stage {
     if !frame.is_after_training() {
         Stage::Begin
-    } else if checkpoint_settled(game) {
+    } else if checkpoint_settled(game)
+        || game.plan.camp_level_up
+        || game.free_race_deadline_this_turn()
+        || matches!(game.plan.advice_window, Some(1..=5))
+        || game.base.turn == 66
+    {
         Stage::End
     } else {
         Stage::AfterTrain
@@ -528,6 +540,7 @@ mod tests {
             proper_ground: Vec::new(),
             proper_distance: Vec::new(),
             skill_hints: None,
+            last_action: None,
         }
     }
 
@@ -589,16 +602,32 @@ mod tests {
         }
     }
 
-    /// 事件根阶段：回合初 Begin；训练后 AfterTrain；已结算 End
+    /// 事件根阶段：回合初 Begin；普通训练后 AfterTrain；带 End 一次性结算点
+    /// （発表会 / 合宿结束 / 教诲窗口 / T66）的训练后事件落 End 防重复入账
     #[test]
     fn event_stage_uses_checkpoint_settlement() {
         let mut game = sample_game();
-        game.base.turn = game.data.schedule[0].turn;
+        game.plan.camp_level_up = false;
+        game.plan.advice_window = None;
+        game.base.turn = 20;
         let mut frame = frame("event", Some(400015106));
         frame.status.is_after_training = false;
         assert_eq!(event_stage(&game, &frame), Stage::Begin);
         frame.status.is_after_training = true;
         assert_eq!(event_stage(&game, &frame), Stage::AfterTrain);
+        // 合宿结束回合（全演目 Lv+1 结算点）
+        game.plan.camp_level_up = true;
+        assert_eq!(event_stage(&game, &frame), Stage::End);
+        game.plan.camp_level_up = false;
+        // 教诲窗口回合
+        game.plan.advice_window = Some(1);
+        assert_eq!(event_stage(&game, &frame), Stage::End);
+        game.plan.advice_window = None;
+        // T66 进化 hint 回合
+        game.base.turn = 66;
+        assert_eq!(event_stage(&game, &frame), Stage::End);
+        // 発表会已结算
+        game.base.turn = game.data.schedule[0].turn;
         game.check_points[0] = CheckPointResult::Success;
         assert_eq!(event_stage(&game, &frame), Stage::End);
     }
