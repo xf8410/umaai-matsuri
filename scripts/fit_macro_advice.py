@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""从 `bench advice-diag --export-train` 导出的 JSONL 拟合轻量教诲宏观排序头 (`36 -> 32 -> 1` ReLU MLP)。
+"""从 `bench advice-diag --export-train` 导出的 JSONL 拟合轻量教诲宏观排序头 (`48 -> 32 -> 1` ReLU MLP)。
 
 训练目标：120 排列上的温度缩放 Softmax 交叉熵（ListNet KL），按 `seed` 做 5 折交叉验证选 L2 正则；
-导出权重 `data/advice_head_{darc,apex}.toml`（`version = 2`，1,217 参数，`w2/b2` 乘以温度 `tau` 回到评分点量纲）。
+导出权重 `data/advice_head_{darc,apex}.toml`（`version = 3`，1,601 参数，`w2/b2` 乘以温度 `tau` 回到评分点量纲）。
+
+v3 变更：特征 36→48（新增 12 维效果×演目交互预乘，定义见 Rust
+`extract_interaction_features`，导出端同源生成、训练端只消费）；训练加
+反事实交换对 pairwise 辅助损失（只对相差一次交换的排列对，梯度直达
+被交换的 4 格，治 ListNet 梯度摊回 25 格导致的单槽边际估平）与
+行/列中心化 gauge 正则（排列和对行/列常数平移不变，固定 gauge 防
+槽分漂移）。两项权重可由 `--swap-weight/--gauge-weight` 调节，设 0 关闭。
 
 用法：
     python scripts/fit_macro_advice.py logs/advice_train/*/train_data.jsonl --out data/advice_head_darc.toml
@@ -17,8 +24,8 @@ import json
 from pathlib import Path
 import numpy as np
 
-VERSION = 2
-FEAT_DIM = 36
+VERSION = 3
+FEAT_DIM = 48
 HIDDEN_DIM = 32
 
 
@@ -31,7 +38,7 @@ def load_windows(paths: list[Path], target_key: str = "q_mean") -> list[dict]:
                 if not line:
                     continue
                 rec = json.loads(line)
-                feats = np.asarray(rec["feats"], dtype=np.float64)  # (5, 5, 36)
+                feats = np.asarray(rec["feats"], dtype=np.float64)  # (5, 5, 48)
                 if feats.shape != (5, 5, FEAT_DIM):
                     raise ValueError(f"教诲特征形状非法: {feats.shape}（期望 (5, 5, {FEAT_DIM})）")
                 perms = np.asarray(rec["perms"], dtype=np.int64)    # (K, 5)
@@ -94,6 +101,26 @@ def eval_dataset(items: list[dict], w1: np.ndarray, b1: np.ndarray, w2: np.ndarr
     }
 
 
+def swap_pairs(perms: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """返回相差恰好一次交换的排列下标对 (i, j)，i<j。
+
+    交换对的预测差只涉及被交换的 4 个槽格，pairwise 梯度因此直达单槽
+    边际，不像 ListNet 把梯度摊回全部 25 格。
+    """
+    index = {tuple(int(x) for x in perm): i for i, perm in enumerate(perms)}
+    left, right = [], []
+    for i, perm in enumerate(perms):
+        for a in range(5):
+            for b in range(a + 1, 5):
+                swapped = perm.copy()
+                swapped[a], swapped[b] = perm[b], perm[a]
+                j = index.get(tuple(int(x) for x in swapped))
+                if j is not None and j > i:
+                    left.append(i)
+                    right.append(j)
+    return np.asarray(left, dtype=np.int64), np.asarray(right, dtype=np.int64)
+
+
 def train_mlp(
     items: list[dict],
     l2: float,
@@ -102,6 +129,8 @@ def train_mlp(
     epochs: int = 350,
     lr: float = 0.015,
     seed: int = 42,
+    swap_weight: float = 0.5,
+    gauge_weight: float = 0.01,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     rng = np.random.default_rng(seed)
     w1 = rng.normal(0.0, np.sqrt(2.0 / FEAT_DIM), size=(hidden, FEAT_DIM))
@@ -115,7 +144,10 @@ def train_mlp(
         p = softmax(q / tau)
         spread = float(np.max(q) - np.median(q))
         wt = float(np.clip(spread / 200.0, 0.3, 3.0))
-        targets.append((it["feats"].reshape(25, FEAT_DIM), it["perms"], p, wt))
+        pi, pj = swap_pairs(it["perms"])
+        # 交换对目标：Δq/tau 截断后作 logistic 软标签权重（|Δq| 大的对更可信）
+        dq = (q[pi] - q[pj]) / tau if len(pi) else np.zeros(0)
+        targets.append((it["feats"].reshape(25, FEAT_DIM), it["perms"], p, wt, pi, pj, dq))
 
     params = [w1, b1, w2]
     m = [np.zeros_like(x) for x in params]
@@ -128,7 +160,7 @@ def train_mlp(
         gb1 = np.zeros_like(b1)
         gw2 = np.zeros_like(w2)
         tot_w = 0.0
-        for F, P, p_tgt, wt in targets:
+        for F, P, p_tgt, wt, pi, pj, dq in targets:
             Z = F @ w1.T + b1
             H = np.maximum(0.0, Z)
             s_flat = H @ w2
@@ -139,6 +171,29 @@ def train_mlp(
 
             d_s = np.zeros(25, dtype=np.float64)
             np.add.at(d_s, flat_idx, d_logits[:, None])
+
+            if swap_weight > 0.0 and len(pi):
+                # pairwise logistic：预测差应与教师 Δq 同号同量级（软标签）
+                diff = logits[pi] - logits[pj]
+                # d/diff [softplus(-sign*dq*diff) * min(|dq|,2)]，dq=0 的对无信号
+                scale = np.minimum(np.abs(dq), 2.0)
+                coeff = -np.sign(dq) * scale / (1.0 + np.exp(np.sign(dq) * diff))
+                # 按交换度数 10 归一（每排列参与 10 对），与 ListNet 梯度同量级
+                d_pair = swap_weight * wt * coeff / 10.0
+                d_logits_pair = np.zeros_like(logits)
+                np.add.at(d_logits_pair, pi, d_pair)
+                np.add.at(d_logits_pair, pj, -d_pair)
+                np.add.at(d_s, flat_idx, d_logits_pair[:, None])
+
+            if gauge_weight > 0.0:
+                # 行/列中心化 gauge：惩罚槽分矩阵行均值与列均值的平方和
+                s_mat = s_flat.reshape(5, 5)
+                row_mean = s_mat.mean(axis=1)
+                col_mean = s_mat.mean(axis=0)
+                d_gauge = gauge_weight * wt * (2.0 / 5.0) * (
+                    row_mean[:, None] + col_mean[None, :]
+                )
+                d_s += d_gauge.reshape(25)
 
             gw2 += d_s @ H
             d_H = np.outer(d_s, w2)
@@ -189,6 +244,10 @@ def main() -> None:
     ap.add_argument("--tau", type=float, default=150.0)
     ap.add_argument("--epochs", type=int, default=350)
     ap.add_argument("--folds", type=int, default=5)
+    ap.add_argument("--swap-weight", type=float, default=0.5,
+                    help="交换对 pairwise 辅助损失权重（0 关闭）")
+    ap.add_argument("--gauge-weight", type=float, default=0.01,
+                    help="行/列中心化 gauge 正则权重（0 关闭）")
     args = ap.parse_args()
 
     items = load_windows(args.inputs, target_key=args.target_key)
@@ -208,7 +267,8 @@ def main() -> None:
             tr = [it for it in items if it["seed"] not in val_seeds]
             va = [it for it in items if it["seed"] in val_seeds]
             w1, b1, w2, b2 = train_mlp(
-                tr, l2=l2, hidden=args.hidden, tau=args.tau, epochs=args.epochs, seed=42 + fold
+                tr, l2=l2, hidden=args.hidden, tau=args.tau, epochs=args.epochs, seed=42 + fold,
+                swap_weight=args.swap_weight, gauge_weight=args.gauge_weight,
             )
             ev = eval_dataset(va, w1, b1, w2, b2)
             oof_r1.append(ev["r1"])
@@ -224,7 +284,10 @@ def main() -> None:
             best_l2 = l2
             best_cv_info = (mr1, mr32, w_str)
 
-    w1, b1, w2, b2 = train_mlp(items, l2=best_l2, hidden=args.hidden, tau=args.tau, epochs=args.epochs, seed=42)
+    w1, b1, w2, b2 = train_mlp(
+        items, l2=best_l2, hidden=args.hidden, tau=args.tau, epochs=args.epochs, seed=42,
+        swap_weight=args.swap_weight, gauge_weight=args.gauge_weight,
+    )
     ev_tr = eval_dataset(items, w1, b1, w2, b2)
     w2_scaled = w2 * args.tau
     b2_scaled = b2 * args.tau

@@ -163,6 +163,59 @@ fn assignment_puts_801_on_most_assigned_act() {
     assert_eq!(slot, target, "801 应落在担当数最多的演目（{counts:?}）");
 }
 
+/// slot_value 物理纪律：无担当演目严格 0；501 智力位远低于速度位；
+/// 901 智力位远低于速度位；keiko 份额和为 1 且非均摊（缺口演目更高）
+#[test]
+fn slot_value_physical_guards() {
+    let mut game = sample_game();
+    game.acquire_advice();
+    // 清空演目 4（智力）担当后，任何教诲落此严格 0
+    for person in &mut game.persons {
+        if person.act == Some(4) {
+            person.act = None;
+        }
+    }
+    let model = Model::new(&game, &game.config.deck.trainer).expect("模型");
+    let actx = model.build_advice_ctx();
+    assert_eq!(actx.persons[4], 0.0, "演目 4 应无担当");
+    for source in 0..5 {
+        let effect = game.advice_effect_of(source, 5);
+        assert_eq!(
+            model.slot_value(&effect, 4, &actx),
+            0.0,
+            "无担当演目 slot {source} 应严格 0"
+        );
+    }
+    let share_sum: f64 = actx.keiko_share.iter().sum();
+    assert!((share_sum - 1.0).abs() < 1e-9, "keiko 份额和应为 1");
+
+    // 恢复担当后比较 501（source 4）/ 901 型效果在速度 vs 智力演目
+    let mut game = sample_game();
+    game.acquire_advice();
+    game.uma_mut().vital = 30;
+    let model = Model::new(&game, &game.config.deck.trainer).expect("模型");
+    let actx = model.build_advice_ctx();
+    if actx.persons[0] > 0.0 && actx.persons[4] > 0.0 {
+        let vital_effect = game.advice_effect_of(4, 5);
+        let speed = model.slot_value(&vital_effect, 0, &actx);
+        let wit = model.slot_value(&vital_effect, 4, &actx);
+        assert!(
+            wit < speed * 0.5,
+            "501 智力位应远低于速度位: {wit} vs {speed}"
+        );
+        let fail_effect = crate::advice_effect::AdviceSlotEffect {
+            fail_vital_threshold: Some(20),
+            ..Default::default()
+        };
+        let speed_fail = model.slot_value(&fail_effect, 0, &actx);
+        let wit_fail = model.slot_value(&fail_effect, 4, &actx);
+        assert!(
+            wit_fail < speed_fail * 0.5,
+            "901 智力位应远低于速度位: {wit_fail} vs {speed_fail}"
+        );
+    }
+}
+
 /// 五维边际评分：正增量有分、到上限后为 0
 #[test]
 fn status_marginal_saturates_at_limit() {
@@ -582,5 +635,55 @@ fn stage0_physical_and_advice_context_fixes() {
     assert!(
         (persons_gs - persons_ok - 5.0).abs() < 1e-4,
         "W4(T47 End) 大成功应纳入第 2 批 5 名神驹: gs={persons_gs}, ok={persons_ok}"
+    );
+}
+
+/// 友人出行解锁事件（`809052004`）：满体绝好调下 URA 前手写与 rollout 基策必选选项 1；URA 期不再叠加
+#[test]
+fn friend_out_unlock_prefers_choice1_even_at_full_vital() {
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+    use umasim::game::Trainer;
+
+    let mut game = sample_game();
+    game.turn = 8;
+    game.plan = game.derive_plan();
+    game.uma_mut().vital = game.uma().max_vital;
+    game.uma_mut().motivation = 5;
+
+    let event = Data::get()
+        .expect("数据已初始化")
+        .events
+        .friend_events
+        .get("out")
+        .expect("友人出行解锁事件");
+    assert_eq!(event.id, FRIEND_OUT_EVENT_ID);
+    assert_eq!(event.choices.len(), 2);
+
+    let cfg = TrainerConfig::default();
+    let model = Model::new(&game, &cfg).expect("模型");
+    let c0 = model.event_choice_value(event.id, 0, &event.choices[0]);
+    let c1 = model.event_choice_value(event.id, 1, &event.choices[1]);
+    assert!(
+        c0 > c1 + 5_000.0,
+        "T8 满体绝好调下选项 1 应大幅领先选项 2: c0={c0}, c1={c1}"
+    );
+
+    let trainer = crate::MatsuriTrainer::new(crate::MatsuriConfig::default());
+    let mut rng = StdRng::seed_from_u64(1);
+    let chosen = trainer
+        .select_event_choice(&game, event, &event.choices, &mut rng)
+        .expect("事件决策");
+    assert_eq!(chosen, 0, "手写/rollout 基策在 T8 满体绝好调下应选选项 1");
+
+    // URA 期（T72+）已不能友人出行，不再叠加解锁加分
+    game.turn = 72;
+    game.plan = game.derive_plan();
+    let model_ura = Model::new(&game, &cfg).expect("URA 模型");
+    let ura_c0 = model_ura.event_choice_value(event.id, 0, &event.choices[0]);
+    let ura_c1 = model_ura.event_choice_value(event.id, 1, &event.choices[1]);
+    assert!(
+        ura_c1 > ura_c0,
+        "URA 期满体不再叠加解锁加分，应按直接数值比较: ura_c0={ura_c0}, ura_c1={ura_c1}"
     );
 }

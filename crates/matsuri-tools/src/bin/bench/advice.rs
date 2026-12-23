@@ -226,6 +226,11 @@ pub(crate) fn cmd_advice_diag(env: &Env, args: &[String]) -> Result<()> {
     let mut w_out = BufWriter::new(
         File::create(out_path.join("windows.csv")).context("创建 windows.csv 失败")?,
     );
+    // 诊断归因（OTHER-BUGS 真修法 E）：每窗口头矩阵/物理矩阵/hand/头 Top24，
+    // 无此日志无法判定错位出在头、粗筛还是精搜哪一层。
+    let matrices_path = out_path.join("matrices.jsonl");
+    let mut matrices_out =
+        BufWriter::new(File::create(matrices_path).context("创建 matrices.jsonl 失败")?);
     let mut train_out = if export_train {
         Some(BufWriter::new(
             File::create(out_path.join("train_data.jsonl"))
@@ -386,6 +391,30 @@ pub(crate) fn cmd_advice_diag(env: &Env, args: &[String]) -> Result<()> {
             let rk_n = rank_of(&order_noroute, best120_idx);
             let hit32_n = u8::from(rk_n <= 32);
 
+            let (slot_matrix, phys_matrix) = rollout_trainer.advice_slot_matrices(&wgame)?;
+            let mut head_top24 = Vec::new();
+            for &i in order_noroute.iter().take(24) {
+                let mut score = f64::NAN;
+                for &(idx, s) in &exp_noroute.candidates {
+                    if idx == i {
+                        score = s;
+                        break;
+                    }
+                }
+                head_top24
+                    .push(serde_json::json!({"index": i, "perm": cands[i].0, "score": score}));
+            }
+            let matrices_rec = serde_json::json!({
+                "seed": seed,
+                "deck_tag": deck_tag,
+                "window": window,
+                "turn": turn,
+                "hand_index": order_noroute.first().copied(),
+                "slot_matrix": slot_matrix,
+                "phys_matrix": phys_matrix,
+                "head_top24": head_top24,
+            });
+            writeln!(matrices_out, "{matrices_rec}")?;
             writeln!(
                 w_out,
                 "{seed},{deck_tag},{window},{turn},{best120_mean:.2},{best120_ucvar:.2},{best801_mean:.2},{regret_801_lock:.2},{r32_r:.2},{r16_r:.2},{r1_r:.2},{rk_r},{hit32_r},{r32_n:.2},{r16_n:.2},{r1_n:.2},{rk_n},{hit32_n}"
@@ -429,6 +458,7 @@ pub(crate) fn cmd_advice_diag(env: &Env, args: &[String]) -> Result<()> {
             total_windows += 1;
         }
         w_out.flush()?;
+        matrices_out.flush()?;
         if let Some(tout) = train_out.as_mut() {
             tout.flush()?;
         }

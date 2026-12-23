@@ -19,12 +19,13 @@ use umasim::game::{Game, UmaFlagsExt};
 
 use crate::advice_effect::AdviceSlotEffect;
 use crate::advice_head::{
-    ADVICE_FEAT_DIM, AdviceActInputs, AdviceGlobalInputs, AdviceHead, concat_slot_features,
-    extract_act_features, extract_effect_features, extract_global_features,
+    ADVICE_FEAT_DIM, AdviceActInputs, AdviceGlobalInputs, AdviceHead, apply_physical_correction,
+    concat_slot_features, extract_act_features, extract_effect_features, extract_global_features,
+    extract_interaction_features,
 };
 use crate::deck_config::{AdviceWeights, TrainerConfig, ValueWeights};
 use crate::game::advice::AdviceAssignment;
-use crate::game::event::{EXTRA_TRAIN_EVENT_ID, KENSAN_EVENT_ID};
+use crate::game::event::{EXTRA_TRAIN_EVENT_ID, FRIEND_OUT_EVENT_ID, KENSAN_EVENT_ID};
 use crate::game::{Action, MatsuriGame, PersonOrigin, Stage};
 
 /// 训练失败的机会成本（评分点；含失败后事件损失）
@@ -39,6 +40,8 @@ const KENSAN_TRIGGER_BONUS: f64 = 200.0;
 const LIT_HOARD_PENALTY: f64 = 60.0;
 /// 友人外出「尽早用完」策略的加分
 const FRIEND_OUTING_EARLY_BONUS: f64 = 120.0;
+/// 友人出行解锁事件（`809052004`）选项 1 的解锁价值（5 段出门 + 演目 Lv + 疲劳回复，URA 前支配选项 2）
+const FRIEND_OUT_UNLOCK_VALUE: f64 = 10_000.0;
 /// 治病的保底价值（生病 / 不擅长时）
 const CLINIC_VALUE: f64 = 400.0;
 /// 非变胖病位的惩罚
@@ -162,7 +165,7 @@ fn normal_outing_cache() -> &'static NormalOutingCache {
 }
 
 /// 教诲分配估算专用上下文（仅在教诲窗口首次调用 `build_advice_cache` 时惰性构造）
-struct AdviceCtx {
+pub(crate) struct AdviceCtx {
     horizon: f64,
     train_turns: f64,
     keiko_turns: f64,
@@ -175,6 +178,9 @@ struct AdviceCtx {
     unbonded_cards: [f64; 5],
     native_cards: [f64; 5],
     rem_ratio: [f64; 5],
+    /// 稽古次数在五演目间的预计份额（按 gauge 缺口 / Lv 缺口 / 担当分布加权，和为 1；
+    /// 替代旧版五演目均摊——满槽满级演目不再与缺口演目同分）
+    keiko_share: [f64; 5],
 }
 
 /// 估算上下文（构造时仅算普通回合必需不变量，教诲统计惰性延迟到教诲窗口）
@@ -223,6 +229,9 @@ struct CheckpointCtx {
 ///
 /// 120 个候选只由 5 个槽下标×5 个演目组合而成：槽位价值与候选无关，801 目标演目也与
 /// 候选无关。首次分配打分时算一次，之后查表，结果与逐候选重算逐位一致。
+/// 教诲槽位矩阵（`[act][source]` 5×5）
+pub(crate) type AdviceMatrix = [[f64; 5]; 5];
+
 struct AdviceCache {
     /// 槽位价值：[act][source]
     slot: [[f64; 5]; 5],

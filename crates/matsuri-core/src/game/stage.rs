@@ -344,6 +344,13 @@ impl MatsuriGame {
                 }
             }
             Stage::End => {
+                // 幂等守卫：本回合 End 已结算（模拟内已跑过，或在线帧已含结算结果并
+                // mark_end_settled）时整段跳过——合宿计数 / 剧本结算 / 教诲窗口 / T66
+                // hint 均不得重跑；只作废未兑现的追加稽古后推进回合。
+                if self.end_already_settled() {
+                    self.kensan_pending = false;
+                    return Ok(());
+                }
                 // 合宿计数：比赛 / 强制休息回合不计入，计满窗口长度后本次合宿结束。
                 let counted = self.plan.camp_zone && !self.plan.race && !self.forced_rest;
                 let camp_before = self.camp.counted;
