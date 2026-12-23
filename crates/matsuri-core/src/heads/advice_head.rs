@@ -431,17 +431,17 @@ pub(crate) const ADVICE_PHYS_MARGIN_RATIO: f64 = 0.35;
 /// 0.1 跨演目溢出、201/301 落 0 卡）不得再以与好落位同价的头分参与残差
 /// 槽停车竞争。物理严格零格上限为 0（泛化旧版无担当/纯卡效封顶）。
 pub(crate) fn apply_physical_correction(slot: &mut [[f64; 5]; 5], phys: &[[f64; 5]; 5]) {
-    for source in 0..5 {
-        let col_max = (0..5).map(|act| phys[act][source]).fold(0.0f64, f64::max);
-        for act in 0..5 {
-            let cap = if phys[act][source] <= 1e-9 {
+    let col_max: [f64; 5] = std::array::from_fn(|source| {
+        phys.iter().map(|row| row[source]).fold(0.0f64, f64::max)
+    });
+    for (slot_row, phys_row) in slot.iter_mut().zip(phys.iter()) {
+        for ((cell, &phys_cell), &col) in slot_row.iter_mut().zip(phys_row).zip(&col_max) {
+            let cap = if phys_cell <= 1e-9 {
                 0.0
             } else {
-                phys[act][source] + ADVICE_PHYS_MARGIN_RATIO * col_max
+                phys_cell + ADVICE_PHYS_MARGIN_RATIO * col
             };
-            if slot[act][source] > cap {
-                slot[act][source] = cap;
-            }
+            *cell = cell.min(cap);
         }
     }
 }
@@ -521,21 +521,21 @@ mod tests {
         let mut wit = [0.0f32; ADVICE_ACT_DIM];
         wit[7] = 1.0; // is_wit，cards=0
         let inter_wit = extract_interaction_features(&eff, &wit);
-        assert_eq!(inter_wit[0], 0.0);
-        assert_eq!(inter_wit[1], 1.0);
-        assert_eq!(inter_wit[9], 0.6);
+        assert!((inter_wit[0] - 0.0).abs() < 1e-6);
+        assert!((inter_wit[1] - 1.0).abs() < 1e-6);
+        assert!((inter_wit[9] - 0.6).abs() < 1e-6);
         // 201 落 0 编组卡：真零维 3 亮、本职维 2 灭
-        assert_eq!(inter_wit[3], 0.8);
-        assert_eq!(inter_wit[2], 0.0);
+        assert!((inter_wit[3] - 0.8).abs() < 1e-6);
+        assert!((inter_wit[2] - 0.0).abs() < 1e-6);
 
         let mut speed = [0.0f32; ADVICE_ACT_DIM];
         speed[2] = 1.0; // cards=3
         speed[10] = 1.0; // native_cards=2
         let inter_speed = extract_interaction_features(&eff, &speed);
-        assert_eq!(inter_speed[0], 1.0);
-        assert_eq!(inter_speed[1], 0.0);
-        assert_eq!(inter_speed[2], 0.8);
-        assert_eq!(inter_speed[3], 0.0);
+        assert!((inter_speed[0] - 1.0).abs() < 1e-6);
+        assert!((inter_speed[1] - 0.0).abs() < 1e-6);
+        assert!((inter_speed[2] - 0.8).abs() < 1e-6);
+        assert!((inter_speed[3] - 0.0).abs() < 1e-6);
     }
 
     #[test]
@@ -550,13 +550,13 @@ mod tests {
         apply_physical_correction(&mut slot, &phys);
         // 智力位被压到 phys + 0.35*col_max = 8 + 28，远低于好落位上限 80+28
         assert!((slot[4][0] - 36.0).abs() < 1e-9, "slot={}", slot[4][0]);
-        assert!(slot[0][0] <= 108.0 && slot[0][0] == 100.0);
+        assert!((slot[0][0] - 100.0).abs() < 1e-9);
         for row in &slot {
-            assert_eq!(row[1], 0.0);
+            assert!(row[1].abs() < 1e-9);
         }
         // 只压不抬：头分低于上限的格保持原样
         let mut low = [[1.0f64; 5]; 5];
         apply_physical_correction(&mut low, &phys);
-        assert_eq!(low[0][0], 1.0);
+        assert!((low[0][0] - 1.0).abs() < 1e-9);
     }
 }
