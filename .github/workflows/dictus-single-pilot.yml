@@ -76,6 +76,10 @@ jobs:
         with:
           name: dictus-results
           path: results/dictus/${{ github.run_id }}-${{ github.run_attempt }}
+      - name: completeness gate（needs 结果 + summary 完整性）
+        run: |
+          if [ "${{ needs.pilot.result }}" != "success" ]; then echo "::error::pilot 未成功（${{ needs.pilot.result }}），不得把部分结果归档为完整结论"; exit 1; fi
+          python3 -c "import json,glob,sys; fs=glob.glob('results/dictus/**/summary.json',recursive=True); assert fs,'no summary.json'; d=json.load(open(fs[0])); print(d); assert d.get('games',0)>0"
       - run: |
           git add -- results/dictus/
           git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Archive Dictus pilot $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"

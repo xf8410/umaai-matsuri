@@ -65,6 +65,11 @@ jobs:
 
       # 存量债务走仓根 allow 清单（31 条：只读数据表 / 在线会话字段 / MatsuriGame 状态与底座）；
       # 剩 2 条（ADR-0011：game 内部环 2026-12-15 拍板不拆；固有 tangle）；按 2026-12-14 拍板 CI 保持仅告警（continue-on-error）。
-      - name: deslop-please
-        continue-on-error: true
-        run: deslop-please --allow .deslop-please.allow
+      - name: deslop-please（只报告，非门禁，ADR-0011）
+        run: |
+          if deslop-please --allow .deslop-please.allow; then
+            echo "deslop-please: clean"
+          else
+            echo "::warning::deslop-please 有存量债务（只报告，非门禁，ADR-0011 拍板不拆）"
+            echo "- deslop-please: 只报告（非门禁）" >> "$GITHUB_STEP_SUMMARY"
+          fi
