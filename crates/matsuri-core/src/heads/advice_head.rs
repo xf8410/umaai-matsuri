@@ -504,7 +504,8 @@ mod tests {
         assert!((head.eval_slot(&x_neg) - 1.5).abs() < 1e-6);
 
         // 旧版本 v2 或不匹配 hidden 必须拒绝（v2 权重须零填充迁移后才可载入）
-        let old_ver = toml_text.replace(&format!("version = {ADVICE_HEAD_VERSION}"), "version = 2");
+        let ver_line = format!("version = {ADVICE_HEAD_VERSION}");
+        let old_ver = toml_text.replace(&ver_line, "version = 2");
         assert!(AdviceHead::parse_toml(&old_ver).is_err());
         let bad_h = toml_text.replace(&format!("hidden = {ADVICE_HIDDEN_DIM}"), "hidden = 24");
         assert!(AdviceHead::parse_toml(&bad_h).is_err());
