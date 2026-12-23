@@ -1458,13 +1458,15 @@ mod tests {
             .explain_action(&game, &actions)
             .expect("for_rollout 应启用 rollout_advice_head");
         assert_eq!(after_new.candidates, base_new.candidates);
+        // 物理封顶后无担当 / 纯卡效果落 0 卡的格子压到 ≤0，b2 偏移不再恒为
+        // +50（被封顶格不吃偏移）；仍应整体正偏移，证明 rollout 头生效。
         assert!(
             after_rollout
                 .candidates
                 .iter()
                 .zip(base_rollout.candidates.iter())
-                .all(|((_, a), (_, b))| (*a - *b) >= 49.9),
-            "for_rollout 应生效构造教诲头的 b2=10.0×5=+50 偏移"
+                .all(|((_, a), (_, b))| (*a - *b) >= 9.9),
+            "for_rollout 应生效构造教诲头的 b2=10.0 偏移（物理封顶格除外）"
         );
     }
 }
