@@ -23,7 +23,7 @@ use crate::config::MatsuriConfig;
 use crate::diag;
 use crate::distilled_head::{DISTILLED_CAND_DIM, DISTILLED_STATE_DIM, DistilledPolicy};
 use crate::game::{Action, MatsuriGame};
-use crate::value::Model;
+use crate::value::{AdviceMatrix, Model};
 
 /// 友人出行可执行的最后回合上界（开区间；与 `BaseGame::can_friend_outing` 的 `turn < 72` 同口径）
 const FRIEND_OUTING_END_TURN: i32 = 72;
@@ -140,10 +140,7 @@ impl MatsuriTrainer {
     }
 
     /// 导出当前教诲窗口校正后槽位矩阵与物理矩阵（`advice-diag` 诊断归因用）
-    pub fn advice_slot_matrices(
-        &self,
-        game: &MatsuriGame,
-    ) -> Result<([[f64; 5]; 5], [[f64; 5]; 5])> {
+    pub fn advice_slot_matrices(&self, game: &MatsuriGame) -> Result<(AdviceMatrix, AdviceMatrix)> {
         let model = Model::new_for_advice(
             game,
             &self.config.deck.trainer,

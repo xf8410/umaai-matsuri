@@ -394,11 +394,13 @@ pub(crate) fn cmd_advice_diag(env: &Env, args: &[String]) -> Result<()> {
             let (slot_matrix, phys_matrix) = rollout_trainer.advice_slot_matrices(&wgame)?;
             let mut head_top24 = Vec::new();
             for &i in order_noroute.iter().take(24) {
-                let score = exp_noroute
-                    .candidates
-                    .iter()
-                    .find(|&&(idx, _)| idx == i)
-                    .map_or(f64::NAN, |&(_, s)| s);
+                let mut score = f64::NAN;
+                for &(idx, s) in &exp_noroute.candidates {
+                    if idx == i {
+                        score = s;
+                        break;
+                    }
+                }
                 head_top24
                     .push(serde_json::json!({"index": i, "perm": cands[i].0, "score": score}));
             }

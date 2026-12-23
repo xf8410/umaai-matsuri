@@ -229,6 +229,9 @@ struct CheckpointCtx {
 ///
 /// 120 个候选只由 5 个槽下标×5 个演目组合而成：槽位价值与候选无关，801 目标演目也与
 /// 候选无关。首次分配打分时算一次，之后查表，结果与逐候选重算逐位一致。
+/// 教诲槽位矩阵（`[act][source]` 5×5）
+pub(crate) type AdviceMatrix = [[f64; 5]; 5];
+
 struct AdviceCache {
     /// 槽位价值：[act][source]
     slot: [[f64; 5]; 5],

@@ -659,11 +659,11 @@ impl<'a> Model<'a> {
     }
 
     /// 当前教诲窗口的物理矩阵（手写 `slot_value` 5×5，供物理校正与诊断导出）
-    pub(crate) fn advice_phys_matrix(&self) -> [[f64; 5]; 5] {
+    pub(crate) fn advice_phys_matrix(&self) -> AdviceMatrix {
         self.advice_phys_matrix_with(&self.build_advice_ctx())
     }
 
-    fn advice_phys_matrix_with(&self, actx: &AdviceCtx) -> [[f64; 5]; 5] {
+    fn advice_phys_matrix_with(&self, actx: &AdviceCtx) -> AdviceMatrix {
         let mut phys = [[0.0f64; 5]; 5];
         for (act, row) in phys.iter_mut().enumerate() {
             let level = self.game.acts.level[act].clamp(1, 10) as usize;
@@ -676,7 +676,7 @@ impl<'a> Model<'a> {
     }
 
     /// 当前教诲窗口校正后槽位矩阵与物理矩阵（诊断导出用，与生产 `assignment_value` 同口径）
-    pub(crate) fn advice_slot_matrices(&self) -> ([[f64; 5]; 5], [[f64; 5]; 5]) {
+    pub(crate) fn advice_slot_matrices(&self) -> (AdviceMatrix, AdviceMatrix) {
         let cache = self.advice_cache.get_or_init(|| self.build_advice_cache());
         (cache.slot, self.advice_phys_matrix())
     }
