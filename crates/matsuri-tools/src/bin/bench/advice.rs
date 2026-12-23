@@ -399,7 +399,8 @@ pub(crate) fn cmd_advice_diag(env: &Env, args: &[String]) -> Result<()> {
                     .iter()
                     .find(|&&(idx, _)| idx == i)
                     .map_or(f64::NAN, |&(_, s)| s);
-                head_top24.push(serde_json::json!({"index": i, "perm": cands[i].0, "score": score}));
+                head_top24
+                    .push(serde_json::json!({"index": i, "perm": cands[i].0, "score": score}));
             }
             let matrices_rec = serde_json::json!({
                 "seed": seed,
