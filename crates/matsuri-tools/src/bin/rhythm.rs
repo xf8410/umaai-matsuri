@@ -129,8 +129,12 @@ impl Env {
             .context("crate 目录上溯两级即仓根")?
             .to_path_buf();
         let data_root = root.join("data");
-        Data::init(&data_root).context("引擎静态数据初始化失败")?;
-        let data = Arc::new(MatsuriData::load(&data_root).context("载入剧本数据失败")?);
+        let static_data = Data::init(&data_root).context("引擎静态数据初始化失败")?;
+        let data = Arc::new(
+            MatsuriData::load(&data_root)
+                .context("载入剧本数据失败")?
+                .with_card_skills(static_data),
+        );
         Ok(Self { root, data })
     }
 }
@@ -146,6 +150,7 @@ fn action_label(action: &Action) -> String {
         Action::FriendOuting => "friend_outing".to_string(),
         Action::Clinic => "clinic".to_string(),
         Action::AssignAdvice(_) => "advice".to_string(),
+        Action::ChooseFusion(_) => "fusion".to_string(),
     }
 }
 
@@ -339,15 +344,11 @@ fn play_one<T: Trainer<MatsuriGame>>(
         build_game_with_aptitude(engine, config, env.data.clone()).context("建局失败")?;
     game.set_rule_master(seed);
     let mut rng = StdRng::seed_from_u64(seed);
-    game.run_stage(trainer, &mut rng)?;
-    while game.next() {
-        game.run_stage(trainer, &mut rng)?;
-    }
-    game.on_simulation_end(trainer, &mut rng)?;
+    game.run_full_game(trainer, &mut rng)?;
     let view = game.view();
     Ok((
-        game.uma().calc_score()?,
-        game.uma().total_pt()?,
+        game.calc_score()?,
+        game.uma().skill_pt,
         view.resources.act_level,
     ))
 }
@@ -486,10 +487,9 @@ fn fmt_p10_50_90(values: &[f64]) -> String {
     format!("{p10:.1}/{p50:.1}/{p90:.1}")
 }
 
-/// 中位数
+/// 中位数（空集返回 NaN）
 fn median(values: &[f64]) -> f64 {
-    let mut copy = values.to_vec();
-    quantile(&mut copy, 0.5)
+    umaai_core::stats::median(values).unwrap_or(f64::NAN)
 }
 
 fn parse_arg(args: &[String], name: &str) -> Option<String> {

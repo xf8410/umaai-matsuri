@@ -18,7 +18,7 @@ use umasim::game::{Game, Person, PersonType};
 
 use super::MatsuriGame;
 use super::person::PersonOrigin;
-use umasim::game::{bucket_of, sample_bucket_once};
+use umasim::game::{bucket_of, resolve_training_slot, sample_bucket_once};
 
 use crate::diag;
 
@@ -190,27 +190,7 @@ impl MatsuriGame {
             return;
         }
         let p_i32 = person_index as i32;
-        if train_type > 4 {
-            // NPC / 均匀 [100; 5]：与 bucket_of(word, &[100; 5]) 逐位一致
-            let intended = ((((u128::from(word) * 500u128) >> 64) as i64) / 100) as usize;
-            let d = &self.base.distribution;
-            let chosen = if d[intended].len() >= TRAIN_CAP || d[intended].contains(&p_i32) {
-                let mut feasible = [100i32; 5];
-                for (t, w) in feasible.iter_mut().enumerate() {
-                    if d[t].len() >= TRAIN_CAP || d[t].contains(&p_i32) {
-                        *w = 0;
-                    }
-                }
-                bucket_of(word, &feasible)
-            } else {
-                Some(intended)
-            };
-            if let Some(train) = chosen {
-                self.base.distribution[train].push(p_i32);
-            }
-            return;
-        }
-        let dy = if person_index < self.base.deck.len() {
+        let dy = if train_type <= 4 && person_index < self.base.deck.len() {
             let card = &self.base.deck[person_index];
             let card_dy = if let Some(cache) = self.card_effects.get(person_index) {
                 if let Some((k, v)) = cache.shining_extra
@@ -230,35 +210,36 @@ impl MatsuriGame {
         } else {
             0
         };
-        let total = 500i64 + i64::from(dy);
-        let intended = if total > 0 && dy >= -100 {
-            let pick = ((u128::from(word) * total as u128) >> 64) as i64;
-            let before = (train_type as i64) * 100;
-            if pick < before {
-                (pick / 100) as usize
-            } else if pick < before + 100 + i64::from(dy) {
-                train_type
-            } else {
-                ((pick - i64::from(dy)) / 100) as usize
-            }
-        } else {
+        let weights = || {
             let mut weights = [100i32; 5];
-            weights[train_type] += dy;
-            bucket_of(word, &weights).unwrap_or(0)
+            if train_type <= 4 {
+                weights[train_type] += dy;
+            }
+            weights
+        };
+        let intended = if train_type > 4 {
+            // 均匀 [100; 5]：与 bucket_of(word, &[100; 5]) 逐位一致。
+            (((u128::from(word) * 500) >> 64) / 100) as usize
+        } else {
+            let total = 500i64 + i64::from(dy);
+            if dy >= -100 {
+                let pick = ((u128::from(word) * total as u128) >> 64) as i64;
+                let before = (train_type as i64) * 100;
+                if pick < before {
+                    (pick / 100) as usize
+                } else if pick < before + 100 + i64::from(dy) {
+                    train_type
+                } else {
+                    ((pick - i64::from(dy)) / 100) as usize
+                }
+            } else {
+                bucket_of(word, &weights()).unwrap_or(0)
+            }
         };
         let d = &self.base.distribution;
-        let chosen = if d[intended].len() >= TRAIN_CAP || d[intended].contains(&p_i32) {
-            let mut feasible = [100i32; 5];
-            feasible[train_type] += dy;
-            for (t, w) in feasible.iter_mut().enumerate() {
-                if d[t].len() >= TRAIN_CAP || d[t].contains(&p_i32) {
-                    *w = 0;
-                }
-            }
-            bucket_of(word, &feasible)
-        } else {
-            Some(intended)
-        };
+        let chosen = resolve_training_slot(word, intended, weights, |train| {
+            d[train].len() >= TRAIN_CAP || d[train].contains(&p_i32)
+        });
         if let Some(train) = chosen {
             self.base.distribution[train].push(p_i32);
         }
@@ -909,7 +890,6 @@ mod tests {
         assert!(compared > 0, "对照为空，测试无意义");
         assert!(fallbacks > 0, "未覆盖回退分支：e000");
         assert_eq!(placed, compared, "两侧都应落位（不得因手气差消失）");
-        println!("focused compared={compared} fallback_cases={fallbacks}");
         Ok(())
     }
 
@@ -931,11 +911,6 @@ mod tests {
     impl Draws {
         fn accepted(&self) -> Option<usize> {
             self.slot
-        }
-
-        /// 结算后是否“消失”（没有可行槽）；不再有拒绝重抽
-        fn rejected(&self) -> usize {
-            usize::from(self.slot.is_none())
         }
     }
 
@@ -990,10 +965,6 @@ mod tests {
 
     struct RoundTrace {
         draws: Vec<Option<Draws>>,
-        positions: Vec<Option<usize>>,
-        before_guests: u64,
-        after_guests: u64,
-        end: u64,
     }
 
     // Replay only the dispatch order. Actual placement and burn use production
@@ -1024,7 +995,6 @@ mod tests {
         if keiko {
             g.place_friend_filler(&mask, &mut rng)?;
         }
-        let before_guests = rng.counter();
         for ty in [PersonType::Yayoi, PersonType::Reporter] {
             for i in 0..g.persons.len() {
                 if g.persons[i].person_type() == ty && g.person_is_available(i) {
@@ -1032,7 +1002,6 @@ mod tests {
                 }
             }
         }
-        let after_guests = rng.counter();
         for ty in [PersonType::Card, PersonType::Npc] {
             for (i, record) in draws.iter_mut().enumerate() {
                 if Some(i) == friend
@@ -1069,143 +1038,7 @@ mod tests {
         g.place_splits(&practice, &mut rng)?;
         assert_eq!(g.distribution(), real.distribution(), "seed={seed}");
         assert_eq!(rng, real_rng, "seed={seed}");
-        Ok(RoundTrace {
-            draws,
-            positions: (0..g.persons.len()).map(|i| position(&real, i)).collect(),
-            before_guests,
-            after_guests,
-            end: real_rng.counter(),
-        })
-    }
-
-    /// 描述共享回合流在当前实现下的行为；分叉数量不是需要维持的契约。
-    #[test]
-    #[ignore = "paired seed sweep; run explicitly with --include-ignored --nocapture"]
-    fn crn_paired_round_sweep() -> Result<()> {
-        const N: u64 = 1024;
-        let fixture = crate::testing::sample_game();
-        for (name, turn, open_mask, lock_mask) in [
-            ("early_synthetic", 0, 0, 1),
-            ("one", 20, 0, 1),
-            ("two", 20, 1, 3),
-            ("all", 20, 0, 31),
-            ("capacity", 20, 1, 3),
-        ] {
-            let mut base = fixture.clone();
-            base.turn = turn;
-            base.plan = base.derive_plan();
-            if name == "capacity" {
-                // Synthetic stress: five available members of act 1 (newly locked).
-                let ids: Vec<_> = (0..base.persons.len())
-                    .filter(|&i| base.persons[i].act.is_some() && base.person_is_available(i))
-                    .take(TRAIN_CAP)
-                    .collect();
-                assert_eq!(ids.len(), TRAIN_CAP);
-                for p in &mut base.persons {
-                    if p.act == Some(1) {
-                        p.act = Some(0);
-                    }
-                }
-                for i in ids {
-                    base.persons[i].act = Some(1);
-                }
-            }
-            let branch = |mask: u32| {
-                let mut g = base.clone();
-                g.acts.gauge = std::array::from_fn(|i| {
-                    if mask & (1 << i) != 0 {
-                        g.act_gauge_max()
-                    } else {
-                        0
-                    }
-                });
-                assert_eq!(
-                    g.practice_acts(),
-                    std::array::from_fn(|i| mask & (1 << i) != 0)
-                );
-                g
-            };
-            let (open, locked) = (branch(open_mask), branch(lock_mask));
-            let mut terminal = 0;
-            let mut shifted = 0;
-            let mut pos_only = 0;
-            let mut common = 0;
-            let mut both_drew_slot = 0;
-            let mut entry_diff = 0;
-            let mut position_diff = 0;
-            let mut absent_diff = 0;
-            let mut slot_diff = 0;
-            let mut retry_diff = 0;
-            let mut first_cursor = None;
-            let mut first_pos = None;
-            let mut first_retry = None;
-            let mut first_absent = None;
-            for seed in 0..N {
-                let a = trace_round(open.clone(), seed)?;
-                let b = trace_round(locked.clone(), seed)?;
-                let mut boundary_shift = a.before_guests != b.before_guests
-                    || a.after_guests != b.after_guests
-                    || a.end != b.end;
-                for (i, (x, y)) in a.draws.iter().zip(&b.draws).enumerate() {
-                    let (Some(x), Some(y)) = (x, y) else { continue };
-                    boundary_shift |= x.start != y.start || x.end != y.end;
-                    if x.start == y.start && x.rejected() != y.rejected() && first_retry.is_none() {
-                        first_retry = Some(format!("seed={seed} p={i} {x:?} -> {y:?}"));
-                    }
-                    if base.persons[i]
-                        .act
-                        .is_none_or(|act| lock_mask & (1 << act) != 0)
-                    {
-                        continue;
-                    }
-                    common += 1;
-                    entry_diff += usize::from(x.start != y.start);
-                    position_diff += usize::from(a.positions[i] != b.positions[i]);
-                    both_drew_slot += usize::from(x.slot.is_some() && y.slot.is_some());
-                    if x.start == y.start {
-                        assert_eq!(x.absent, y.absent);
-                    }
-                    if x.absent != y.absent && first_absent.is_none() {
-                        first_absent = Some(format!("seed={seed} p={i} {x:?} -> {y:?}"));
-                    }
-                    absent_diff += usize::from(x.absent != y.absent);
-                    slot_diff +=
-                        usize::from(matches!((x.slot, y.slot), (Some(s), Some(t)) if s != t));
-                    retry_diff += usize::from(x.rejected() != y.rejected());
-                    if a.positions[i] != b.positions[i] && first_pos.is_none() {
-                        first_pos = Some(format!(
-                            "seed={seed} p={i} {:?}->{:?} {x:?} -> {y:?}",
-                            a.positions[i], b.positions[i]
-                        ));
-                    }
-                }
-                if boundary_shift && first_cursor.is_none() {
-                    first_cursor = Some(format!(
-                        "seed={seed} filler/guests/end={:?}->{:?}",
-                        (a.before_guests, a.after_guests, a.end),
-                        (b.before_guests, b.after_guests, b.end)
-                    ));
-                }
-                terminal += usize::from(a.end != b.end);
-                shifted += usize::from(boundary_shift);
-                pos_only += usize::from(!boundary_shift && a.positions != b.positions);
-            }
-            match name {
-                "early_synthetic" => assert!(pos_only > 0),
-                "one" => assert!(common > 0),
-                "capacity" => assert!(common > 0),
-                "all" => assert_eq!(common, 0),
-                _ => (),
-            }
-            println!(
-                "CRN {name} pairs={N} aa_pairs={} end_diff={terminal} boundary_diff={shifted} placement_only={pos_only} common={common} entry_diff={entry_diff} position_diff={position_diff} absent_diff={absent_diff} first_slot_diff={slot_diff}/{both_drew_slot} retry_diff={retry_diff}",
-                2 * N
-            );
-            println!(
-                "  first_cursor={first_cursor:?} first_common_pos={first_pos:?} first_equal_input_retry={first_retry:?} first_common_absent={first_absent:?}"
-            );
-        }
-        Ok(())
+        Ok(RoundTrace { draws })
     }
 
     #[test]
@@ -1263,7 +1096,6 @@ mod tests {
             }
         }
         assert!(absent > 0 && exhausted > 0);
-        println!("CRN same_board pairs=1024 absent={absent} exhausted={exhausted}");
         Ok(())
     }
 

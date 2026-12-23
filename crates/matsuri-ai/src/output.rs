@@ -13,6 +13,7 @@ use matsuri_core::luck::{LuckP90Snapshot, QuitStatus};
 use matsuri_core::{Action, MAX_TURN, MatsuriGame, MatsuriView, SearchSummary};
 use serde_json::{Value, json};
 use umaai::DecisionRecord;
+use umaai::protocol::output as envelope;
 use umaai_core::Data;
 
 /// 一帧处理后的走向
@@ -80,10 +81,10 @@ impl OnlineTurnOutput {
                     .iter()
                     .map(|candidate| candidate.score)
                     .collect();
-                let descriptions: Vec<&str> = record
+                let descriptions: Vec<String> = record
                     .candidates
                     .iter()
-                    .map(|candidate| candidate.description.as_str())
+                    .map(|candidate| candidate.description.clone())
                     .collect();
                 let score = if self.search_backed {
                     record
@@ -146,6 +147,10 @@ impl OnlineTurnOutput {
                             json!(snap.total_skill.round() as i64),
                         );
                         map.insert(
+                            "regret_total".to_string(),
+                            json!(snap.total_regret.round() as i64),
+                        );
+                        map.insert(
                             "luck_z".to_string(),
                             json!((snap.luck_z * 1000.0).round() / 1000.0),
                         );
@@ -160,34 +165,29 @@ impl OnlineTurnOutput {
                         map.insert("quit_status".to_string(), json!(quit_str));
                     }
                 }
-                json!({
-                    "type": "decision",
-                    "turn": self.turn,
-                    "scenario": self.scenario,
-                    "decision_kind": record.kind,
-                    "action_index": record.action_index,
-                    "score": score,
-                    "candidate_scores": scores,
-                    "candidate_descriptions": descriptions,
-                    "candidate_n": candidate_n,
-                    "scenario_extra": extra,
-                })
+                envelope::DecisionEnvelope {
+                    turn: self.turn,
+                    scenario: &self.scenario,
+                    decision_kind: &record.kind,
+                    action_index: record.action_index,
+                    score,
+                    candidate_scores: &scores,
+                    candidate_descriptions: &descriptions,
+                    candidate_n: i64::from(candidate_n),
+                    scenario_extra: extra,
+                }
+                .to_json()
             }
-            (TurnKind::Skipped, _) => json!({
-                "type": "info",
-                "event": "frame_skipped",
-                "turn": self.turn,
-                "scenario": self.scenario,
-                "story_id": self.story_id,
-                "reason": self.skip_reason.clone().unwrap_or_default(),
-            }),
+            (TurnKind::Skipped, _) => envelope::skipped_payload(
+                self.turn,
+                &self.scenario,
+                self.story_id,
+                self.skip_reason.as_deref().unwrap_or_default(),
+            ),
             // `Decision` 却没记录属内部矛盾；退化成 info，不 panic
-            (TurnKind::Decision, None) => json!({
-                "type": "info",
-                "event": "decision_missing",
-                "turn": self.turn,
-                "scenario": self.scenario,
-            }),
+            (TurnKind::Decision, None) => {
+                envelope::decision_missing_payload(self.turn, &self.scenario)
+            }
         }
     }
 
@@ -201,15 +201,7 @@ impl OnlineTurnOutput {
         rank: Option<&str>,
         reason: Option<&str>,
     ) -> Value {
-        json!({
-            "type": "final",
-            "turn": turn,
-            "scenario": scenario,
-            "accepted": accepted,
-            "score": score,
-            "rank": rank,
-            "reason": reason,
-        })
+        envelope::final_payload(turn, scenario, accepted, score, rank, reason)
     }
 }
 
@@ -250,21 +242,13 @@ impl FinalTurnOutput {
 /// 启动握手：`--json` 模式的第一行，告诉消费者「已开始接收帧」
 #[must_use]
 pub fn connected_payload(scenario: &str) -> Value {
-    json!({
-        "type": "info",
-        "event": "connected",
-        "scenario": scenario,
-    })
+    envelope::connected_payload(scenario)
 }
 
 /// 单帧失败（真机档不终止循环；由 CLI 决定是否继续）
 #[must_use]
 pub fn error_payload(message: &str) -> Value {
-    json!({
-        "type": "error",
-        "scenario": "matsuri",
-        "message": message,
-    })
+    envelope::error_payload("matsuri", message)
 }
 
 /// 训练验算偏差表（`--verify-training`）
@@ -395,8 +379,8 @@ mod tests {
                 description: "速".to_string(),
                 score: Some(85000.0),
                 n: 2048,
+                ..umaai::decision::Candidate::default()
             }],
-            luck: None,
             extra: None,
         };
         let snap = LuckP90Snapshot {
@@ -404,7 +388,7 @@ mod tests {
             total_luck: -450.6,
             delta_skill: Some(80.0),
             total_skill: 620.2,
-            total_regret: 0.0,
+            total_regret: 120.4,
             luck_z: -0.8754,
             p90_prob: 0.04213,
             p90_z: 1.7265,
@@ -439,6 +423,7 @@ mod tests {
         assert_eq!(extra["pure_luck_total"], -451);
         assert_eq!(extra["pure_luck_delta"], -120);
         assert_eq!(extra["skill_gain_total"], 620);
+        assert_eq!(extra["regret_total"], 120);
         assert_eq!(extra["luck_z"], -0.875);
         assert_eq!(extra["p90_prob"], 0.0421);
         assert_eq!(extra["p90_z"], 1.727);

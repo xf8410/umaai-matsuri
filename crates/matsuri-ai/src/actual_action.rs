@@ -179,7 +179,10 @@ impl SimGainPreview {
                     gauge_delta: res.gauge_delta,
                 })
             }
-            Action::Race | Action::FriendOuting | Action::AssignAdvice(_) => None,
+            Action::Race
+            | Action::FriendOuting
+            | Action::AssignAdvice(_)
+            | Action::ChooseFusion(_) => None,
         }
     }
 
@@ -236,7 +239,7 @@ impl PendingDecision {
         // T23/T47 已完成 `apply_window_fusion` 与 `enforce_advice_constraints` 硬约束换位），
         // 必须直接采用局面当前基础槽，避免与原始帧未换位槽序错配；
         // 仅当局面尚未获得教诲（单测构造态）时沿用帧内归一化槽位。
-        if surface == DecisionSurface::Advice {
+        if surface == DecisionSurface::Auxiliary {
             let game_slots = game.advice_slots();
             if game_slots.iter().any(|&id| id != 0) {
                 pre.acts_advice = game_slots;
@@ -304,7 +307,7 @@ impl PendingDecision {
     #[must_use]
     pub fn resolve_actual(&self, next_frame: &ParsedFrame) -> ActionMatch {
         match self.surface {
-            DecisionSurface::Advice => self.resolve_advice(next_frame),
+            DecisionSurface::Auxiliary => self.resolve_advice(next_frame),
             DecisionSurface::Train => self.resolve_train(next_frame),
             DecisionSurface::Event => ActionMatch {
                 index: self.chosen_index,
@@ -328,21 +331,8 @@ impl PendingDecision {
             self.chosen_index
         };
         let actual_official_score = *self.official_q.get(effective_index)?;
-        let best_official_score = self
-            .official_q
-            .iter()
-            .zip(self.evaluated.iter())
-            .filter_map(|(&q, &eval)| eval.then_some(q))
-            .fold(f64::NEG_INFINITY, f64::max);
-        let best_official_score = if best_official_score.is_finite() {
-            best_official_score
-        } else {
-            self.official_q
-                .iter()
-                .copied()
-                .fold(f64::NEG_INFINITY, f64::max)
-        };
-        if !best_official_score.is_finite() {
+        let chosen_official_score = *self.official_q.get(self.chosen_index)?;
+        if !chosen_official_score.is_finite() {
             return None;
         }
         let unbiased_actual_official_score = if effective_index == self.chosen_index {
@@ -352,7 +342,7 @@ impl PendingDecision {
         };
         Some(ActualChoiceInput {
             hand_official_score,
-            best_official_score,
+            best_official_score: chosen_official_score,
             actual_official_score,
             unbiased_actual_official_score,
         })
@@ -611,6 +601,7 @@ mod tests {
             story_id: None,
             proper_ground: Vec::new(),
             proper_distance: Vec::new(),
+            skill_hints: None,
         };
         frame.status.turn = turn;
         frame.status.vital = 60;
@@ -642,6 +633,8 @@ mod tests {
                 official_score: 80_000.0 + i as f64 * 50.0,
                 official_stdev: 1000.0,
                 career_failed_rate: 0.0,
+                paired_se: None,
+                eliminated: false,
             })
             .collect();
         SearchSummary {
@@ -653,7 +646,9 @@ mod tests {
             baseline_stdev: 1000.0,
             expected_score: 80_000.0,
             expected_rank: String::new(),
+            display_baseline: None,
             darc: None,
+            score_is_utility: false,
         }
     }
 
@@ -669,7 +664,7 @@ mod tests {
         let pending = PendingDecision::from_decision(
             &game,
             &pre,
-            DecisionSurface::Advice,
+            DecisionSurface::Auxiliary,
             &actions,
             &summary,
         );
@@ -905,7 +900,7 @@ mod tests {
         let pending = PendingDecision::from_decision(
             &game,
             &pre,
-            DecisionSurface::Advice,
+            DecisionSurface::Auxiliary,
             &actions,
             &summary,
         );
@@ -942,7 +937,7 @@ mod tests {
         let pending = PendingDecision::from_decision(
             &game,
             &pre,
-            DecisionSurface::Advice,
+            DecisionSurface::Auxiliary,
             &actions,
             &summary,
         );
@@ -1012,6 +1007,121 @@ mod tests {
                 index: 0,
                 kind: ActionMatchKind::FallbackChosen,
             }
+        );
+    }
+
+    #[test]
+    fn darc_flip_and_pt_favor_follow_ai_produce_zero_regret() {
+        use matsuri_core::luck::{DecisionInput, LuckTracker, P90Config};
+
+        let game = matsuri_core::testing::sample_game();
+        let pre = base_frame(20);
+        let actions = vec![Action::Train(0), Action::Train(1), Action::Rest];
+        // 模拟 D-ARC 翻选 / pt_favor_rate > 1：
+        // 候选 0 官方均分最高（80_400），但 AI 实际推荐候选 1（search score 更高，official_score = 80_250）
+        let mut summary = make_summary(&actions, 1, 2, Some(80_240.0));
+        summary.candidates[0].score = 80_350.0;
+        summary.candidates[0].official_score = 80_400.0;
+        summary.candidates[1].score = 80_500.0;
+        summary.candidates[1].official_score = 80_250.0;
+        summary.candidates[2].score = 80_000.0;
+        summary.candidates[2].official_score = 80_000.0;
+
+        let pending =
+            PendingDecision::from_decision(&game, &pre, DecisionSurface::Train, &actions, &summary);
+        let actual = pending
+            .to_actual_choice_input(ActionMatch {
+                index: 1,
+                kind: ActionMatchKind::ExactLedger,
+            })
+            .expect("valid");
+        assert!((actual.best_official_score - 80_250.0).abs() < 1e-9);
+        assert!((actual.actual_official_score - 80_250.0).abs() < 1e-9);
+
+        let mut tracker =
+            LuckTracker::new(P90Config::default(), matsuri_core::MAX_TURN).expect("tracker");
+        tracker
+            .observe_decision(DecisionInput {
+                turn: 20,
+                surface: DecisionSurface::Train,
+                hand_official_score: 80_000.0,
+                best_official_score: 80_400.0,
+                rollout_stdev: 1000.0,
+                career_failed_rate: 0.0,
+                hard_quit_triggered: false,
+            })
+            .expect("t20");
+        tracker.record_actual(actual).expect("record");
+        let snap = tracker.snapshot().expect("snapshot");
+        assert_eq!(snap.total_regret, 0.0, "100% 跟随 AI 时不得产生幽灵遗憾");
+        assert!((snap.total_skill - 240.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn player_deviation_deducts_exact_regret_without_double_penalty() {
+        use matsuri_core::luck::{DecisionInput, LuckTracker, P90Config};
+
+        let game = matsuri_core::testing::sample_game();
+        let pre = base_frame(25);
+        // cand 0 (official 80_350), AI chosen = 1 (official 80_300),
+        // 玩家手动偏离选 cand 2 (official 80_180，比 AI 推荐低 120), hand = 3 (official 80_000)
+        let actions = vec![
+            Action::Train(0),
+            Action::Train(1),
+            Action::Train(2),
+            Action::Rest,
+        ];
+        let mut summary = make_summary(&actions, 1, 3, None);
+        summary.candidates[0].official_score = 80_350.0;
+        summary.candidates[1].official_score = 80_300.0; // AI chosen
+        summary.candidates[2].official_score = 80_180.0; // 玩家偏离：比 AI 推荐低 120
+        summary.candidates[3].official_score = 80_000.0; // hand
+
+        let pending =
+            PendingDecision::from_decision(&game, &pre, DecisionSurface::Train, &actions, &summary);
+        let input_follow = pending
+            .to_actual_choice_input(ActionMatch {
+                index: 1,
+                kind: ActionMatchKind::ExactLedger,
+            })
+            .expect("follow");
+        let input_deviate = pending
+            .to_actual_choice_input(ActionMatch {
+                index: 2,
+                kind: ActionMatchKind::ExactLedger,
+            })
+            .expect("deviate");
+
+        let obs = DecisionInput {
+            turn: 25,
+            surface: DecisionSurface::Train,
+            hand_official_score: 80_000.0,
+            best_official_score: 80_350.0,
+            rollout_stdev: 1000.0,
+            career_failed_rate: 0.0,
+            hard_quit_triggered: false,
+        };
+        let mut t_follow =
+            LuckTracker::new(P90Config::default(), matsuri_core::MAX_TURN).expect("tracker");
+        t_follow.observe_decision(obs).expect("obs");
+        t_follow.record_actual(input_follow).expect("follow");
+        let s_follow = t_follow.snapshot().expect("snap");
+
+        let mut t_dev =
+            LuckTracker::new(P90Config::default(), matsuri_core::MAX_TURN).expect("tracker");
+        t_dev.observe_decision(obs).expect("obs");
+        t_dev.record_actual(input_deviate).expect("dev");
+        let s_dev = t_dev.snapshot().expect("snap");
+
+        assert_eq!(s_follow.total_regret, 0.0);
+        assert!((s_follow.total_skill - 300.0).abs() < 1e-9);
+        assert!(
+            (s_dev.total_regret - 120.0).abs() < 1e-9,
+            "遗憾应精确等于相对 AI 推荐的 120 分偏离"
+        );
+        assert!(
+            (s_follow.total_skill - s_dev.total_skill - 120.0).abs() < 1e-9,
+            "total_skill 精确少 120，无二次扣减"
         );
     }
 }

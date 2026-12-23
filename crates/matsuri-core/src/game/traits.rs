@@ -1,26 +1,25 @@
-//! 契约 impl（`Game` / `TrainingValueSource` / `FlatSearchGame`）
+//! 契约 impl（`Game` / `TrainingValueSource`）
 //!
 //! 契约 trait 的 impl 必须整体落在同一文件；可拆的只有 inherent `impl`（见 AGENTS.md）。
+//! `FlatSearchGame` 是搜索适配契约，impl 在 `crate::search::game`。
 
-use crate::config::MatsuriConfig;
-use crate::trainer::MatsuriTrainer;
 use anyhow::{Result, anyhow};
 use rand::Rng;
 use rand::rngs::StdRng;
 use umaai_core::gamedata::{ActionValue, EventData};
 use umaai_core::{Array6, AttributeArray, Ill};
+use umasim::game::base::BaseAction;
 use umasim::game::{
-    CardTrainingEffect, Game, Person, PersonType, StageId, SupportCard, Trainer,
-    TrainingBasicTable, TrainingValueSource, Uma,
+    ActionEnum, CardTrainingEffect, Game, Person, PersonType, ScoreParts, StageId, SupportCard,
+    Trainer, TrainingBasicTable, TrainingValueSource, Uma, base_training_failure_rate,
+    training_value_from_row,
 };
-use umasim::search::FlatSearchGame;
 
 use super::advice::ParticipantAdvice;
 use super::person::{MatsuriPerson, PersonOrigin};
 use super::train::TrainingUpper;
 use super::{Action, EventRecord, MatsuriGame, Stage};
 use crate::MAX_TURN;
-use crate::data::CheckPointResult;
 use crate::diag;
 
 /// 剧本人头：引擎通用字段逐项委托 [`BasePerson`](umasim::game::base::BasePerson)
@@ -206,7 +205,7 @@ impl Game for MatsuriGame {
     fn apply_event(&mut self, event: &EventData, choice: usize, rng: &mut impl Rng) -> Result<()> {
         let before = self.key_state();
         // ① 引擎底座负责通用数值结算（含友人卡事件加成、ExtraStatus）
-        let mut result = self.base.apply_event(event, choice, rng);
+        let mut result = self.base.apply_base_event(event, choice, rng);
         // ② 幸运体质（`lucky_count` = 挡生病次数）：剧本侧是 add/remove_flags 的唯一结算点，
         //    在 `update_flags` 前拦截。不变量：`bad_trainer` 与 `Ill::BAD_TRAINER` 同置同清 →
         //    一起拦；**变胖（`Ill::FAT`）也是生病**，全部生病位一起挡（剧本口径）。
@@ -225,7 +224,7 @@ impl Game for MatsuriGame {
             );
         }
         if let Some(result) = &result {
-            // ③ 引擎 `BaseEvent::apply_event` 不结算 add/remove_flags，剧本侧补齐（变胖等状态）
+            // ③ 引擎 `BaseEvent::apply_base_event` 不结算 add/remove_flags，剧本侧补齐（变胖等状态）
             self.base.uma.update_flags(result);
             if umaai_core::diag::enabled() {
                 let add_flags = result
@@ -370,21 +369,7 @@ impl Game for MatsuriGame {
     }
 
     fn person_is_available(&self, person_index: usize) -> bool {
-        let Some(person) = self.persons.get(person_index) else {
-            return false;
-        };
-        match person.origin {
-            PersonOrigin::Card => true,
-            PersonOrigin::Friend => self.turn() >= 2,
-            PersonOrigin::Guest => {
-                self.turn() >= person.avail_turn
-                    && (!person.needs_great_success
-                        || self.check_points[1] == CheckPointResult::GreatSuccess)
-            }
-            // 理事长：本剧本 T1 起才出现（真机口径；引擎基础局默认 T0 起）
-            PersonOrigin::Yayoi => self.turn() >= 1,
-            PersonOrigin::Reporter => self.turn() >= 13,
-        }
+        self.person_is_available_at(person_index, self.turn())
     }
 
     fn distribution(&self) -> &Vec<Vec<i32>> {
@@ -503,6 +488,25 @@ impl Game for MatsuriGame {
 
     fn deck(&self) -> &Vec<SupportCard> {
         &self.base.deck
+    }
+
+    /// 终局可归因评分分量（五维查表 + 已学技能分 + 两段凹函数 PT 估值）
+    fn score_parts(&self) -> Result<ScoreParts> {
+        let cons = &umaai_core::Data::get()?.consts;
+        let uma = self.uma();
+        let mut five_status = [0i32; 5];
+        for (slot, (status, limit)) in five_status
+            .iter_mut()
+            .zip(uma.five_status.iter().zip(uma.five_status_limit.iter()))
+        {
+            *slot = cons.status_final_score((*status).min(*limit));
+        }
+        let (eff, overflow) = self.eval_skill_score_parts();
+        Ok(ScoreParts {
+            skill: uma.skill_score,
+            pt: (eff + overflow).round() as i32,
+            five_status,
+        })
     }
 }
 
@@ -679,6 +683,7 @@ impl MatsuriGame {
         let mut shining = 0usize;
         let mut person_count = 0usize;
         let mut kensan_hit = false;
+        let mut friend_on_slot = false;
         let mut fs_base_weighted = 0.0f64;
         let mut fs_lesson_weight = 0.0f64;
         let mut hint_count = 0i32;
@@ -741,6 +746,7 @@ impl MatsuriGame {
                             fs_card
                         }
                         PersonOrigin::Friend => {
+                            friend_on_slot = true;
                             fs_lesson_weight += factor;
                             fs_friend
                         }
@@ -801,6 +807,7 @@ impl MatsuriGame {
                             fs_card
                         }
                         PersonOrigin::Friend => {
+                            friend_on_slot = true;
                             fs_lesson_weight += factor;
                             fs_friend
                         }
@@ -859,6 +866,7 @@ impl MatsuriGame {
             fs_lesson_weight,
             hint_count,
             kensan_hit,
+            friend_on_slot,
         }
     }
 
@@ -942,32 +950,14 @@ impl MatsuriGame {
         } else {
             self.train_level(train).clamp(1, rows.len()) - 1
         };
-        let basic_value = &rows[train_level];
-        let uma = self.uma();
-        let basic_motivation = ((uma.motivation - 3) * 10) as f32;
-        let m_youqing = 1.0 + 0.01 * buffs.youqing;
-        let m_ganjing = 1.0 + 0.01 * basic_motivation * (1.0 + 0.01 * buffs.ganjing as f32);
-        let m_xunlian = 1.0 + 0.01 * buffs.xunlian as f32;
-        let m_person = 1.0 + 0.05 * person_count as f32;
-        let sbm = &self.status_bonus_mult;
-
-        let mut ret = ActionValue::default();
-        for i in 0..6 {
-            let basic = basic_value[i];
-            if basic > 0 {
-                let base_val = (basic + buffs.bonus[i]) as f32;
-                let real_value = base_val * m_youqing * m_ganjing * m_xunlian * m_person * sbm[i];
-                ret.status_pt[i] = real_value.floor() as i32;
-            }
-        }
-        ret.vital = basic_value[6];
-        if train == 4 && buffs.youqing > 0.0 {
-            ret.vital += buffs.wiz_vital_bonus;
-        }
-        if ret.vital < 0 {
-            ret.vital = (ret.vital as f32 * (1.0 - 0.01 * buffs.vital_cost_drop)) as i32;
-        }
-        Ok(ret)
+        Ok(training_value_from_row(
+            &rows[train_level],
+            buffs,
+            train,
+            self.uma().motivation,
+            person_count,
+            &self.status_bonus_mult,
+        ))
     }
 
     pub(crate) fn calc_training_value_inner(
@@ -1028,12 +1018,7 @@ impl MatsuriGame {
         } else {
             0.0
         };
-        let base = if vital < x0 {
-            (100.0 - vital) * (x0 - vital) / 40.0
-        } else {
-            0.0
-        }
-        .clamp(0.0, 99.0);
+        let base = base_training_failure_rate(vital, x0);
         let scenario_drop = self.scenario_fail_rate_drop_with(advice);
         let f = if scenario_drop >= 100 {
             0.0
@@ -1093,41 +1078,12 @@ impl MatsuriGame {
         advice: &ParticipantAdvice,
     ) -> Result<f32> {
         let data = umaai_core::Data::get()?;
-        let thresholds = &data.consts.training_vital_threshold;
-        let row = thresholds.get(train).ok_or_else(|| {
-            anyhow!(
-                "训练类型错误: {train}（阈值表内训练数 {}）",
-                thresholds.len()
-            )
-        })?;
-        if row.is_empty() {
-            return Err(anyhow!("训练 {train} 的失败率阈值表为空"));
-        }
-        let level = self.train_level(train).clamp(1, row.len()) - 1;
-        let x0 = row[level];
-        let vital = self.uma().vital as f32;
-        let bias = if self.uma().flags.good_trainer {
-            -2.0
-        } else if self.uma().flags.bad_trainer {
-            2.0
-        } else {
-            0.0
-        };
-        let base = if vital < x0 {
-            (100.0 - vital) * (x0 - vital) / 40.0
-        } else {
-            0.0
-        }
-        .clamp(0.0, 99.0);
-        let scenario_drop = self.scenario_fail_rate_drop_with(advice);
-        let card_factor = (100.0 - buffs.fail_rate_drop) / 100.0;
-        let scenario_factor = (100.0 - scenario_drop as f32) / 100.0;
-        let f = if scenario_drop >= 100 {
-            0.0
-        } else {
-            base * card_factor * scenario_factor + bias
-        };
-        Ok(f.clamp(0.0, 100.0))
+        self.calc_training_failure_rate_with_thresholds(
+            buffs,
+            train,
+            advice,
+            &data.consts.training_vital_threshold,
+        )
     }
 }
 
@@ -1148,87 +1104,9 @@ impl MatsuriGame {
     }
 
     /// `End` 阶段在教诲处理之后的剩余收尾（进化技能提示 + 追加稽古作废）
-    fn finish_end_tail(&mut self) {
+    pub(crate) fn finish_end_tail(&mut self) {
         self.apply_evolution_hint();
         self.kensan_pending = false;
-    }
-}
-
-impl FlatSearchGame for MatsuriGame {
-    /// rollout 基策 = 本剧本的手写训练员（随机基策搜出来的动作价值没有可用口径）
-    type RolloutTrainer = MatsuriTrainer;
-
-    /// 没有 leaf 估值器时声明 `false`：搜索入口会直接拒绝 `max_depth > 0`
-    const SUPPORTS_TRUNCATED_LEAF: bool = false;
-
-    fn default_rollout_trainer() -> Self::RolloutTrainer {
-        // 兜底用仓内默认档；调用方应经 `with_rollout_trainer` 注入随局配置
-        MatsuriTrainer::new(MatsuriConfig::default())
-    }
-
-    fn apply_root_action(&mut self, action: &Self::Action, _rng: &mut StdRng) -> Result<()> {
-        // 必须与 `run_stage` 内执行动作的方式逐字一致：走本局面自持的策略流，
-        // 不能用调用方的决策流（否则根动作随机来源不一致，CRN 在根节点分叉）
-        self.apply_selected_action(action)
-    }
-
-    /// 根动作后的阶段收尾：教诲分配停 `Begin` / `End` 内部，必须补跑剩余逻辑
-    ///
-    /// - `Begin + AssignAdvice`：只重掷追加稽古（授予 / 分配已由根动作完成）；
-    /// - `Begin + 事件`：补跑完整 `begin_tail`；
-    /// - `End + AssignAdvice`：补跑进化提示 + 追加稽古作废；
-    /// - `End + 事件`：先补教诲窗口（事件在 `End` 中早于教诲处理），再补尾部。
-    fn finish_root_stage(
-        &mut self,
-        action: &Self::Action,
-        trainer: &Self::RolloutTrainer,
-        decision: &mut StdRng,
-    ) -> Result<()> {
-        match self.stage {
-            Stage::Begin => {
-                let Some(mut strategy) = self.strategy.take() else {
-                    return Err(anyhow!(
-                        "策略流缺失：根动作收尾应由 fork_for_rollout 派生策略流"
-                    ));
-                };
-                let result = if matches!(action, Action::AssignAdvice(_)) {
-                    self.roll_kensan(&mut strategy);
-                    Ok(())
-                } else {
-                    self.begin_tail(trainer, decision, &mut strategy)
-                };
-                self.strategy = Some(strategy);
-                result
-            }
-            Stage::End => {
-                let result = if matches!(action, Action::AssignAdvice(_)) {
-                    Ok(())
-                } else {
-                    self.settle_advice_window(trainer, decision)
-                };
-                self.finish_end_tail();
-                result
-            }
-            _ => Ok(()),
-        }
-    }
-
-    fn fork_for_rollout(&self, rollout_seed: u64) -> Self {
-        // 分支 = 轻量克隆（跳过 event_log / deck_warnings）+ 注入 rollout 主种子
-        let mut game = self.clone_for_rollout();
-        game.set_rule_master(rollout_seed);
-        game
-    }
-
-    /// 搜索口径 = 引擎默认单轴：技能 + PT×`pt_score_rate`×`pt_favor_rate` + 五维公式
-    ///
-    /// `pt_favor_rate = 1.0` 即官方评分；生产取 `[trainer].pt_favor_rate`，与手写剪枝
-    /// 的目标函数同口径。引擎默认实现会先乘 `pt_score_rate` 再乘 `pt_favor_rate`，
-    /// 这里显式展开，避免不同调用方对「PT 二次乘算」的理解分叉。
-    fn search_score(&self, pt_favor_rate: f64) -> Result<f64> {
-        let parts = self.uma().score_parts()?;
-        let pt = (parts.pt as f32 * pt_favor_rate as f32) as i32;
-        Ok((parts.skill + pt + parts.five_status.iter().sum::<i32>()) as f64)
     }
 }
 
@@ -1280,11 +1158,43 @@ impl MatsuriGame {
     }
 }
 
+impl ActionEnum for Action {
+    type Game = MatsuriGame;
+
+    fn apply(&self, game: &mut Self::Game, rng: &mut impl Rng) -> Result<()> {
+        match self {
+            Self::Train(train) => game.do_train(*train as usize, rng),
+            Self::ActTrain(act) => game.do_act_train(*act as usize, rng),
+            Self::Race => game.do_race(),
+            Self::Rest => game.do_rest(rng),
+            Self::NormalOuting => game.do_normal_outing(rng),
+            Self::FriendOuting => game.do_friend_outing(rng),
+            Self::Clinic => game.do_clinic(rng),
+            Self::AssignAdvice(assign) => game.apply_assignment(assign),
+            Self::ChooseFusion(plan) => game.apply_fusion_plan(plan),
+        }
+    }
+
+    fn as_base_action(&self) -> Option<BaseAction> {
+        match self {
+            Self::Train(train) => Some(BaseAction::Train(i32::from(*train))),
+            Self::Race => Some(BaseAction::Race),
+            Self::Rest => Some(BaseAction::Sleep),
+            Self::NormalOuting => Some(BaseAction::NormalOuting),
+            Self::FriendOuting => Some(BaseAction::FriendOuting),
+            Self::Clinic => Some(BaseAction::Clinic),
+            // 演目稽古 / 教诲分配 / 动态融合没有等价的基础动作
+            Self::ActTrain(_) | Self::AssignAdvice(_) | Self::ChooseFusion(_) => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::sample_game;
     use rand::{RngCore, SeedableRng};
+    use umasim::search::FlatSearchGame;
 
     /// 继承折扣（bucket）：覆盖系数部分按每卡剩余容量吸收，溢出丢弃；其余视作新技能直进总等级
     #[test]
@@ -1394,22 +1304,21 @@ mod tests {
         assert_eq!(rng1.next_u64(), probe.next_u64(), "调用方 rng 不应被消费");
     }
 
-    /// 搜索口径：1.0 = 官方评分；PT 偏好越大，PT 项越值钱；失败分支按实际分
+    /// 搜索口径：1.0 = 官方评分；PT 偏好越大，有效区 PT 项越值钱；失败分支按实际分
     #[test]
     fn search_score_uses_pt_favor_knob_and_actual_failed_score() {
         let mut game = sample_game();
-        let official = f64::from(game.uma().calc_score().expect("官方评分"));
+        game.uma_mut().skill_pt = 2000;
+        let official = f64::from(game.calc_score().expect("官方评分"));
         assert_eq!(
             game.search_score(1.0).expect("搜索评分"),
             official,
             "pt_favor=1.0 应等于官方评分"
         );
-        if game.uma().total_pt().expect("PT") > 0 {
-            assert!(
-                game.search_score(2.0).expect("搜索评分") > official,
-                "PT 偏好 > 1 时应放大 PT 项"
-            );
-        }
+        assert!(
+            game.search_score(2.0).expect("搜索评分") > official,
+            "PT 偏好 > 1 时应放大有效区 PT 项"
+        );
         game.career_failed = true;
         assert_eq!(
             game.search_score(1.0).expect("失败分支实际分"),

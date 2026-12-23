@@ -24,7 +24,6 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use matsuri_core::game::advice::advice_display_name;
-use matsuri_core::game::race_table::{enabled_combinations, merge_race_grades};
 use matsuri_core::game::restore::RestoreInput;
 use matsuri_core::luck::{DecisionInput, DecisionSurface, LuckP90Snapshot, LuckTracker};
 use matsuri_core::{
@@ -34,6 +33,7 @@ use matsuri_core::{
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use umaai::{BaseParams, FrameOutcome};
+use umaai_core::race_grades::{enabled_combinations, merge_by_aptitude};
 use umaai_core::{Array5, Array6, Data};
 use umasim::game::{Game, SupportCard, Trainer};
 use umasim::search::SearchConfig;
@@ -223,7 +223,7 @@ impl OnlineSession {
             .map_or(0, |card| card.data.chara_id);
         let kind = trainer;
         let trainer = TrainerChoice::build(kind, &matsuri_cfg, &cfg.search)?;
-        let luck_tracker = LuckTracker::new(matsuri_cfg.p90.clone())
+        let luck_tracker = LuckTracker::new(matsuri_cfg.p90.clone(), matsuri_core::MAX_TURN)
             .map_err(|msg| anyhow!("初始化 LuckTracker 失败: {msg}"))?;
         Ok(Self {
             data,
@@ -400,7 +400,13 @@ impl OnlineSession {
                     summary
                         .candidates
                         .iter()
-                        .map(|candidate| (candidate.index, candidate.score, candidate.n))
+                        .map(|candidate| {
+                            (
+                                candidate.index,
+                                summary.display_score(candidate),
+                                candidate.n,
+                            )
+                        })
                         .collect()
                 });
                 let search_backed = scores.is_some();
@@ -502,7 +508,7 @@ impl OnlineSession {
                 // `isAfterTraining`。保留 `plan.advice_window` 让落位先验同口径。
                 let mut search_game = game.clone();
                 search_game.stage = online::advice_stage(&search_game);
-                self.prepare_trainer_luck(&frame, DecisionSurface::Advice);
+                self.prepare_trainer_luck(&frame, DecisionSurface::Auxiliary);
                 let select_res =
                     self.trainer
                         .as_dyn()
@@ -516,7 +522,7 @@ impl OnlineSession {
                 let luck_p90 = self.step_luck_p90(
                     &game,
                     &frame,
-                    DecisionSurface::Advice,
+                    DecisionSurface::Auxiliary,
                     &actions,
                     raw_summary.as_ref(),
                 );
@@ -526,7 +532,7 @@ impl OnlineSession {
                     summary
                         .candidates
                         .iter()
-                        .map(|candidate| (candidate.index, candidate.score))
+                        .map(|candidate| (candidate.index, summary.display_score(candidate)))
                         .collect()
                 });
                 // 展示口径 = 本窗口目标的实际配对（含帧内已融合、本次未再写入的部分）
@@ -611,7 +617,9 @@ impl OnlineSession {
                             let candidates: Vec<(usize, f64)> = summary
                                 .candidates
                                 .iter()
-                                .map(|candidate| (candidate.index, candidate.score))
+                                .map(|candidate| {
+                                    (candidate.index, summary.display_score(candidate))
+                                })
                                 .collect();
                             let counts: Vec<u32> = summary
                                 .candidates
@@ -780,6 +788,7 @@ impl OnlineSession {
                 )),
                 chara_effects: &frame.chara_effects,
                 story_id: frame.story_id,
+                skill_hints: frame.skill_hints.as_ref(),
             },
             Arc::clone(&self.data),
             self.config.clone(),
@@ -817,7 +826,7 @@ impl OnlineSession {
             frame.proper_distance[3],
         ];
         let min_aptitude = self.config.deck.trainer.min_race_aptitude;
-        let merged = merge_race_grades(&self.race_tables, ground, distance, min_aptitude);
+        let merged = merge_by_aptitude(&self.race_tables, ground, distance, min_aptitude);
         game.set_race_grades(merged.clone())?;
         if let Some(previous) = self.last_race_grades.as_deref()
             && previous != merged.as_slice()
@@ -937,23 +946,17 @@ impl OnlineSession {
             .iter()
             .find(|c| c.index == summary.hand_index);
         let hand_official_score = hand_cand.map_or(summary.expected_score, |c| c.official_score);
-        let raw_best = summary
-            .candidates
-            .iter()
+        let best_official_score = chosen_cand
             .map(|c| c.official_score)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let best_official_score = if raw_best.is_finite() {
-            raw_best
-        } else {
-            summary.expected_score
-        };
+            .filter(|score| score.is_finite())
+            .unwrap_or(summary.expected_score);
         let rollout_stdev = chosen_cand
             .map(|c| c.official_stdev)
             .filter(|sd| sd.is_finite() && *sd > 0.0)
             .unwrap_or(summary.baseline_stdev);
         let career_failed_rate = chosen_cand.map_or(0.0, |c| c.career_failed_rate);
         // `festa.check_points` 语义（`festa.rs:102`）：1 = 成功（错失大成功），2 = 大成功，0 = 未结算
-        let missed_great_success = frame
+        let hard_quit_triggered = frame
             .festa
             .check_points
             .as_ref()
@@ -965,7 +968,7 @@ impl OnlineSession {
             best_official_score,
             rollout_stdev,
             career_failed_rate,
-            missed_great_success,
+            hard_quit_triggered,
         };
         let snap = self.luck_tracker.observe_decision(input).ok()?;
         self.last_luck_p90 = Some(snap);
@@ -1043,11 +1046,9 @@ fn has_decision_surface(frame: &ParsedFrame) -> bool {
             .any(|row| row.total().iter().any(|value| *value != 0))
 }
 
-/// 确保静态数据已初始化（宿主忘记 `Data::init` 时给出可读报错）
-pub fn ensure_data(data_root: impl AsRef<std::path::Path>) -> Result<()> {
-    Data::init(data_root)
-        .map(|_| ())
-        .context("引擎静态数据初始化失败")
+/// 初始化并返回指定数据根的静态数据；同一数据根复用已加载实例。
+pub fn ensure_data(data_root: impl AsRef<std::path::Path>) -> Result<&'static Data> {
+    Data::init(data_root).context("引擎静态数据初始化失败")
 }
 
 #[cfg(test)]
@@ -1059,10 +1060,14 @@ mod tests {
     /// 会话装配（数据根 = 仓内 `data/`，手写档）
     fn session() -> OnlineSession {
         let root = data_dir();
-        ensure_data(&root).expect("引擎静态数据");
+        let static_data = ensure_data(&root).expect("引擎静态数据");
         let cfg = umaai::Config::load_with_overlay_file(&root, ".").expect("引擎配置");
         let matsuri_cfg = MatsuriConfig::load_with_overlay_file(&root, ".").expect("剧本配置");
-        let data = Arc::new(MatsuriData::load(&root).expect("剧本数据"));
+        let data = Arc::new(
+            MatsuriData::load(&root)
+                .expect("剧本数据")
+                .with_card_skills(static_data),
+        );
         OnlineSession::new(&cfg, data, matsuri_cfg, TrainerKind::Hand, false).expect("装配会话")
     }
 
@@ -1097,145 +1102,37 @@ mod tests {
         }
     }
 
-    /// 7084 局原始帧（未改字段）；显式 --ignored 运行，缺少局包时报出文件名。
-    ///
-    /// 守三件事：①同一帧在新会话里逐位一致；②同回合的事件 / 训练 / 教诲三个决策面
-    /// 各自派生**不同**的决策流与 rollout 种子；③换回合确实换流。
-    /// 旧口径（只按回合派生）一并打印作对照，不参与断言——它是修复前的行为。
+    /// 在线决策流派生契约：同帧幂等、同回合事件/训练/教诲三面隔离、跨回合隔离、不同事件隔离
     #[test]
-    #[ignore = "requires original game7084 frames; set MATSURI_RNG_FRAME_DIR to the capture directory"]
-    fn online_decision_rng_probe() -> Result<()> {
-        use matsuri_core::testing::repo_root;
-        use rand::RngCore;
-        use std::path::PathBuf;
-        use std::sync::Mutex;
-        use umaai_core::rng::{StreamTag, derive_seed};
-        use umasim::search::{FlatSearch, FlatSearchGame};
+    fn online_decision_seed_isolates_surfaces_and_turns() -> Result<()> {
+        let mut game = matsuri_core::testing::sample_game();
+        game.turn = 47;
+        let make_event = |id: u32| umaai_core::gamedata::EventData {
+            id,
+            player_select: true,
+            choices: vec![vec![Default::default()], vec![Default::default()]],
+            ..Default::default()
+        };
+        game.base.unresolved_events = vec![make_event(900_001)];
 
-        let root = data_dir();
-        ensure_data(&root)?;
-        let mut cfg = umaai::Config::load_from_data_root(&root, None)?;
-        cfg.sim.seed = 61444;
-        cfg.search.use_ucb = false;
-        let mut mc = MatsuriConfig::load(root.join("matsuri_config.toml"), None)?;
-        mc.search.search_n = 4;
-        let data = Arc::new(MatsuriData::load(&root)?);
-        let new_session =
-            || OnlineSession::new(&cfg, data.clone(), mc.clone(), TrainerKind::Search, false);
-        let dir = std::env::var_os("MATSURI_RNG_FRAME_DIR")
-            .map_or_else(|| repo_root().join("../Backup/game7084"), PathBuf::from);
-        let cases = [
-            ("47", 47, Route::Event),
-            ("47_2", 47, Route::Train),
-            ("47_4", 47, Route::Advice(4)),
-            ("48_2", 48, Route::Train),
-        ];
-        let (mut live, mut restart) = (new_session()?, new_session()?);
-        let mut seeds = Vec::new();
-        let mut samples = Vec::new();
-        for (suffix, turn, route) in cases {
-            let name = format!("game7084_turn{suffix}.json");
-            let file = dir.join(&name);
-            let text = std::fs::read_to_string(&file)
-                .with_context(|| format!("缺少 7084 局真实帧: {}", file.display()))?;
-            let frame = ParsedFrame::parse(&text)?;
-            let out = live.handle_frame(&text)?;
-            assert_eq!(
-                (out.epoch, out.turn, out.kind),
-                (7084, turn, TurnKind::Decision),
-                "{name}: {:?}",
-                out.skip_reason
-            );
-            assert_eq!(online::route(&out.game, &frame), route);
-            let summary = out.summary.as_ref().expect("必须实际搜索，不得回退手写");
-            assert!(out.search_backed && summary.candidates.len() >= 2);
-            assert!(summary.candidates.iter().all(|c| c.n == 4));
+        let master = 61_444;
+        let ev1 = online::decision_seed(master, &game, Route::Event)?;
+        let ev1_repeat = online::decision_seed(master, &game, Route::Event)?;
+        let train_t47 = online::decision_seed(master, &game, Route::Train)?;
+        let advice_t47 = online::decision_seed(master, &game, Route::Advice(4))?;
 
-            // ① 同一帧在新会话里必须给出同一份结果
-            let rerun = restart.handle_frame(&text)?;
-            assert_eq!(out.summary, rerun.summary, "{name}: 同帧重放摘要不一致");
-            assert_eq!(out.json_payload(), rerun.json_payload());
-            assert_eq!(restart.handle_frame(&text)?.kind, TurnKind::Skipped);
+        game.base.unresolved_events = vec![make_event(900_002)];
+        let ev2 = online::decision_seed(master, &game, Route::Event)?;
 
-            // ② 种子只由 (master, 回合, 决策面) 决定
-            let seed = online::decision_seed(live.master, &out.game, route)?;
-            assert_eq!(
-                seed,
-                online::decision_seed(restart.master, &rerun.game, route)?,
-                "{name}: 同帧必须派生同一条决策流"
-            );
-            let mut rng = StdRng::seed_from_u64(seed);
-            let words = [rng.next_u64(), rng.next_u64()];
+        game.turn = 48;
+        let train_t48 = online::decision_seed(master, &game, Route::Train)?;
 
-            // 独立观察内核：占位动作只用于读取回调实收的 seed，不用占位分数证明决策效果。
-            let mut game = out.game.clone();
-            match route {
-                Route::Event => {
-                    game.stage = online::event_stage(&game, &frame);
-                    let pending = online::pending_event(&game).unwrap().clone();
-                    game.set_pending_events(vec![pending]);
-                }
-                Route::Advice(_) => game.stage = online::advice_stage(&game),
-                Route::Train => (),
-                Route::Skip(_) => unreachable!(),
-            }
-            let drawn = Mutex::new(Vec::new());
-            let kernel = FlatSearch::new(cfg.search.clone().with_search_n(4)).with_parallel(false);
-            kernel.search_with(
-                &game,
-                &[Action::Rest],
-                &mut StdRng::seed_from_u64(seed),
-                |_, _, sample| {
-                    drawn.lock().unwrap().push(sample);
-                    Ok(0.0)
-                },
-            )?;
-            let drawn = drawn.into_inner().unwrap();
-            assert_eq!(drawn.len(), 4);
-
-            // 修复前的口径只吃 (master, 回合)：三个面会得到同一条流。仅打印对照。
-            let legacy = derive_seed(live.master, &[turn as u64, StreamTag::Probe.tag()]);
-            if route == Route::Train && turn == 47 {
-                let TrainerChoice::Search(trainer) = &live.trainer else {
-                    unreachable!()
-                };
-                let mut legacy_rng = StdRng::seed_from_u64(legacy);
-                let legacy_choice = trainer.select_action(&game, &out.actions, &mut legacy_rng)?;
-                println!("fixed {name} legacy_stream chosen=#{legacy_choice}");
-            }
-            let chosen = summary
-                .candidates
-                .iter()
-                .find(|c| c.index == summary.chosen)
-                .unwrap();
-            println!(
-                "{name} {route:?} key={} seed={seed:#018x} legacy={legacy:#018x} words={words:?} rollout={drawn:?} chosen=#{} {} score={}",
-                game.crn_stage_key(),
-                chosen.index,
-                chosen.description,
-                chosen.score
-            );
-            seeds.push(seed);
-            samples.push(drawn);
-        }
-        // ② 同回合三面互不相同，且不与 T48 相同
-        assert_ne!(seeds[0], seeds[1], "事件面与训练面不得共用决策流");
-        assert_ne!(seeds[0], seeds[2], "事件面与教诲面不得共用决策流");
-        assert_ne!(seeds[1], seeds[2], "训练面与教诲面不得共用决策流");
-        assert_ne!(seeds[1], seeds[3], "不同回合不得共用决策流");
-        assert_ne!(
-            samples[0], samples[1],
-            "事件面与训练面的 rollout 种子不得相同"
-        );
-        assert_ne!(
-            samples[0], samples[2],
-            "事件面与教诲面的 rollout 种子不得相同"
-        );
-        assert_ne!(
-            samples[1], samples[2],
-            "训练面与教诲面的 rollout 种子不得相同"
-        );
-        assert_ne!(samples[1], samples[3], "不同回合的 rollout 种子不得相同");
+        assert_eq!(ev1, ev1_repeat, "同帧同路由必须派生同一决策流");
+        assert_ne!(ev1, train_t47, "事件面与训练面不得共用决策流");
+        assert_ne!(ev1, advice_t47, "事件面与教诲面不得共用决策流");
+        assert_ne!(train_t47, advice_t47, "训练面与教诲面不得共用决策流");
+        assert_ne!(ev1, ev2, "不同事件 id 不得共用决策流");
+        assert_ne!(train_t47, train_t48, "不同回合不得共用决策流");
         Ok(())
     }
 
@@ -1257,9 +1154,13 @@ mod tests {
     #[test]
     fn luck_p90_resets_on_rollback_and_bridges_forced_turns() {
         let data_root = data_dir();
-        ensure_data(&data_root).expect("静态数据");
+        let static_data = ensure_data(&data_root).expect("静态数据");
         let engine_cfg = umaai::Config::load_with_overlay_file(&data_root, ".").expect("engine");
-        let data = Arc::new(MatsuriData::load(&data_root).expect("data"));
+        let data = Arc::new(
+            MatsuriData::load(&data_root)
+                .expect("data")
+                .with_card_skills(static_data),
+        );
         let config = MatsuriConfig::load_with_overlay_file(&data_root, ".").expect("config");
         let mut session = OnlineSession::new(&engine_cfg, data, config, TrainerKind::Hand, false)
             .expect("session");
@@ -1276,6 +1177,7 @@ mod tests {
                 story_id: None,
                 proper_ground: Vec::new(),
                 proper_distance: Vec::new(),
+                skill_hints: None,
             };
             f.status.turn = turn;
             f.status.train_level_count[0] = train0_cnt;
@@ -1294,6 +1196,8 @@ mod tests {
                     official_score: chosen_q,
                     official_stdev: 1200.0,
                     career_failed_rate: 0.0,
+                    paired_se: None,
+                    eliminated: false,
                 },
                 matsuri_core::SearchCandidate {
                     index: 1,
@@ -1306,6 +1210,8 @@ mod tests {
                     official_score: hand_q,
                     official_stdev: 1200.0,
                     career_failed_rate: 0.0,
+                    paired_se: None,
+                    eliminated: false,
                 },
             ],
             chosen: 0,
@@ -1315,7 +1221,9 @@ mod tests {
             baseline_stdev: 1200.0,
             expected_score: chosen_q,
             expected_rank: String::new(),
+            display_baseline: None,
             darc: None,
+            score_is_utility: false,
         };
 
         // 1. T0 首次观测 -> mid_entry = false
@@ -1366,11 +1274,16 @@ mod tests {
     #[test]
     fn online_session_injects_authoritative_luck_into_darc() {
         let data_root = data_dir();
-        ensure_data(&data_root).expect("静态数据");
+        let static_data = ensure_data(&data_root).expect("静态数据");
         let engine_cfg = umaai::Config::load_with_overlay_file(&data_root, ".").expect("engine");
-        let data = Arc::new(MatsuriData::load(&data_root).expect("data"));
+        let data = Arc::new(
+            MatsuriData::load(&data_root)
+                .expect("data")
+                .with_card_skills(static_data),
+        );
         let mut config = MatsuriConfig::load_with_overlay_file(&data_root, ".").expect("config");
         config.search.search_n = 4;
+        config.search.apex.enabled = false;
         config.search.darc.enabled = true;
         let mut session = OnlineSession::new(&engine_cfg, data, config, TrainerKind::Search, false)
             .expect("session");
@@ -1387,6 +1300,7 @@ mod tests {
                 story_id: None,
                 proper_ground: Vec::new(),
                 proper_distance: Vec::new(),
+                skill_hints: None,
             };
             f.status.turn = turn;
             f.status.train_level_count[2] = train2_cnt;
@@ -1405,6 +1319,8 @@ mod tests {
                     official_score: chosen_q,
                     official_stdev: 1200.0,
                     career_failed_rate: 0.0,
+                    paired_se: None,
+                    eliminated: false,
                 },
                 matsuri_core::SearchCandidate {
                     index: 1,
@@ -1417,6 +1333,8 @@ mod tests {
                     official_score: alt_q,
                     official_stdev: 1200.0,
                     career_failed_rate: 0.0,
+                    paired_se: None,
+                    eliminated: false,
                 },
             ],
             chosen: 0,
@@ -1426,7 +1344,9 @@ mod tests {
             baseline_stdev: 1200.0,
             expected_score: chosen_q,
             expected_rank: String::new(),
+            display_baseline: None,
             darc: None,
+            score_is_utility: false,
         };
 
         // T0: AI 推荐 Train(0) (Q=81000)，次选 Train(2) (Q=80000)
@@ -1463,7 +1383,7 @@ mod tests {
                 best_official_score: 80_500.0,
                 rollout_stdev: 1200.0,
                 career_failed_rate: 0.0,
-                missed_great_success: false,
+                hard_quit_triggered: false,
             })
             .expect("preview observe");
         // 按实际执行的 Train(2) (80_000) 结算：delta_luck = +500，regret = 1000
@@ -1506,9 +1426,13 @@ mod tests {
     #[test]
     fn same_turn_advice_refreshes_pending_decision_without_double_observing() {
         let data_root = data_dir();
-        ensure_data(&data_root).expect("静态数据");
+        let static_data = ensure_data(&data_root).expect("静态数据");
         let engine_cfg = umaai::Config::load_with_overlay_file(&data_root, ".").expect("engine");
-        let data = Arc::new(MatsuriData::load(&data_root).expect("data"));
+        let data = Arc::new(
+            MatsuriData::load(&data_root)
+                .expect("data")
+                .with_card_skills(static_data),
+        );
         let config = MatsuriConfig::load_with_overlay_file(&data_root, ".").expect("config");
         let mut session = OnlineSession::new(&engine_cfg, data, config, TrainerKind::Hand, false)
             .expect("session");
@@ -1533,6 +1457,7 @@ mod tests {
                 story_id: None,
                 proper_ground: Vec::new(),
                 proper_distance: Vec::new(),
+                skill_hints: None,
             };
             f.status.turn = turn;
             f
@@ -1550,6 +1475,8 @@ mod tests {
                     official_score: score,
                     official_stdev: 1200.0,
                     career_failed_rate: 0.0,
+                    paired_se: None,
+                    eliminated: false,
                 },
                 matsuri_core::SearchCandidate {
                     index: 1,
@@ -1562,6 +1489,8 @@ mod tests {
                     official_score: score + 100.0,
                     official_stdev: 1200.0,
                     career_failed_rate: 0.0,
+                    paired_se: None,
+                    eliminated: false,
                 },
             ],
             chosen,
@@ -1571,13 +1500,15 @@ mod tests {
             baseline_stdev: 1200.0,
             expected_score: score,
             expected_rank: String::new(),
+            display_baseline: None,
             darc: None,
+            score_is_utility: false,
         };
 
         let f1 = mk_frame(47, 1);
         let s1 = mk_summary(0, 82_000.0);
         let snap1 = session
-            .step_luck_p90(&game, &f1, DecisionSurface::Advice, &actions, Some(&s1))
+            .step_luck_p90(&game, &f1, DecisionSurface::Auxiliary, &actions, Some(&s1))
             .expect("first advice frame");
         assert_eq!(
             session.pending_decision.as_ref().map(|p| p.chosen_index()),
@@ -1587,7 +1518,7 @@ mod tests {
         let f2 = mk_frame(47, 2);
         let s2 = mk_summary(1, 82_300.0);
         let snap2 = session
-            .step_luck_p90(&game, &f2, DecisionSurface::Advice, &actions, Some(&s2))
+            .step_luck_p90(&game, &f2, DecisionSurface::Auxiliary, &actions, Some(&s2))
             .expect("second advice frame");
         assert_eq!(snap2, snap1, "同 (turn, Advice) 重复帧不应重复推进运气快照");
         assert_eq!(

@@ -20,6 +20,7 @@ struct LuckTraceEntry {
     pure_luck_total: f64,
     pure_luck_delta: Option<f64>,
     skill_gain_total: Option<f64>,
+    regret_total: Option<f64>,
     p90_prob: Option<f64>,
 }
 
@@ -55,27 +56,14 @@ impl AiTrace {
             self.first_turn = Some(output.view.turn.turn);
         }
         self.last_turn = Some(output.view.turn.turn);
-        let luck_entry = if let Some(snap) = &output.luck_p90 {
-            Some(LuckTraceEntry {
-                turn: output.view.turn.turn,
-                pure_luck_total: snap.total_luck,
-                pure_luck_delta: snap.delta_luck,
-                skill_gain_total: Some(snap.total_skill),
-                p90_prob: Some(snap.p90_prob),
-            })
-        } else {
-            output
-                .record
-                .as_ref()
-                .and_then(|record| record.luck.as_ref())
-                .map(|luck| LuckTraceEntry {
-                    turn: output.view.turn.turn,
-                    pure_luck_total: luck.snapshot.total_luck_score,
-                    pure_luck_delta: luck.snapshot.last_turn_delta,
-                    skill_gain_total: None,
-                    p90_prob: None,
-                })
-        };
+        let luck_entry = output.luck_p90.as_ref().map(|snap| LuckTraceEntry {
+            turn: output.view.turn.turn,
+            pure_luck_total: snap.total_luck,
+            pure_luck_delta: snap.delta_luck,
+            skill_gain_total: Some(snap.total_skill),
+            regret_total: Some(snap.total_regret),
+            p90_prob: Some(snap.p90_prob),
+        });
         if let Some(entry) = luck_entry {
             // 同回合重复决策复用同一运气快照，只保留一条，避免数组里出现重复回合
             match self.luck.last_mut() {
@@ -129,6 +117,7 @@ impl AiTrace {
                         "pure_luck_total": e.pure_luck_total,
                         "pure_luck_delta": e.pure_luck_delta,
                         "skill_gain_total": e.skill_gain_total,
+                        "regret_total": e.regret_total,
                         "p90_prob": e.p90_prob,
                     })
                 })
@@ -159,4 +148,66 @@ fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matsuri_core::luck::{LuckP90Snapshot, QuitStatus};
+
+    #[test]
+    fn flush_writes_regret_total_in_luck_entries() {
+        let game = matsuri_core::testing::sample_game();
+        let view = game.view();
+        let snap = LuckP90Snapshot {
+            delta_luck: Some(-50.0),
+            total_luck: -100.0,
+            delta_skill: Some(80.0),
+            total_skill: 260.0,
+            total_regret: 120.0,
+            luck_z: -0.25,
+            p90_prob: 0.15,
+            p90_z: 1.04,
+            sigma_rem: 1100.0,
+            mid_entry: false,
+            quit_status: QuitStatus::Ok,
+        };
+        let output = OnlineTurnOutput {
+            turn: 20,
+            epoch: 999_001,
+            scenario: "matsuri".to_string(),
+            frame_digest: 1,
+            story_id: None,
+            story_options: Vec::new(),
+            kind: TurnKind::Decision,
+            record: None,
+            skip_reason: None,
+            notes: Vec::new(),
+            view,
+            search_backed: true,
+            verify: None,
+            game,
+            actions: Vec::new(),
+            candidate_scores: Vec::new(),
+            summary: None,
+            luck_p90: Some(snap),
+        };
+
+        let dir = std::env::temp_dir().join(format!(
+            "matsuri_ai_trace_test_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let mut trace = AiTrace::default();
+        trace.observe(&output);
+        trace.flush(&output, &dir, "search").expect("flush");
+
+        let path = dir.join("game999001_ai-decision.json");
+        let raw = std::fs::read_to_string(&path).expect("read trace");
+        let parsed: serde_json::Value = serde_json::from_str(&raw).expect("parse json");
+        assert_eq!(parsed["schema"], 3);
+        assert_eq!(parsed["luck"][0]["skill_gain_total"], 260.0);
+        assert_eq!(parsed["luck"][0]["regret_total"], 120.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

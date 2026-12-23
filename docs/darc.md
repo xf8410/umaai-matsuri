@@ -1,19 +1,19 @@
 # D-ARC 阶段 1：1-ply 分布排序器与零滞后门控
 
 > 本文档记录 Wave 3 修净版 **D-ARC 阶段 1**（Distribution-Aware Risk Control）的数学定义、零滞后 `LuckTracker` 同步机制、作用面、可观测性与 1-ply 能力边界。
-> 核心实现见 [`crates/matsuri-core/src/darc.rs`](../crates/matsuri-core/src/darc.rs)（纯计算深模块）、[`crates/matsuri-core/src/search.rs`](../crates/matsuri-core/src/search.rs) 与 [`crates/matsuri-ai/src/session.rs`](../crates/matsuri-ai/src/session.rs)；配置入口为 [`data/matsuri_config.toml`](../data/matsuri_config.toml) 的 `[search.darc]` 段。
+> 排序与 λ 调度在引擎 [`umaai_next/crates/umasim/src/search/objective/risk.rs`](../umaai_next/crates/umasim/src/search/objective/risk.rs)（纯计算深模块）；剧本侧只留配置与诊断 [`crates/matsuri-core/src/risk_config.rs`](../crates/matsuri-core/src/risk_config.rs)、调度 [`crates/matsuri-core/src/search/trainer.rs`](../crates/matsuri-core/src/search/trainer.rs) 与在线接入 [`crates/matsuri-ai/src/session.rs`](../crates/matsuri-ai/src/session.rs)；配置入口为 [`data/matsuri_config.toml`](../data/matsuri_config.toml) 的 `[search.darc]` 段。
 
 ---
 
 ## 1. 定位与默认开关
 
-- **生产默认开启（Wave 5 起配合 `scheme = "race"`）**：自 Wave 5 起，仓内默认配置为 `[search] scheme = "race"`、`search_n = 8192`、`[search.darc] enabled = true`。如需回退旧版纯均值基线，在覆盖层或 CLI 设置 `scheme = "ucb"` 与 `[search.darc] enabled = false` 即可（关闭时 `SearchSummary.darc` 恒为 `None`）。
+- **默认关闭的备选方案（2026-12-22 起生产默认已切为 `Race + APEX`）**：仓内当前默认配置为 `[search] scheme = "race"`、`search_n = 8192`、`[search.apex] enabled = true`、`[search.darc] enabled = false`。如需启用 D-ARC，须在覆盖层或 CLI 关闭 APEX 并设 `[search.darc] enabled = true`（自动载入 `data/{distilled,advice_head}_darc.toml`）；关闭时 `SearchSummary.darc` 恒为 `None`。
 - **三种搜索方案与 D-ARC 的配合方式**：
-  1. **`scheme = "race"` + `darc.enabled = true`（生产默认，Wave 5）**：自适应 CRN 配对 Racing 在首轮（64 局）后冻结 $(\lambda, z_{\text{luck}}, \sigma_{\text{rem}}, \text{Gate})$；$\lambda > 0$ 时每轮在同 $n$ 存活集上保护 D-ARC 首选及目标分不劣于均值头名的右尾候选免于均值 Z 检验误杀，终局仅在等样本数存活集 `alive` 上执行 `darc::pick`。100 局 `N=8192` 非蒸馏 CRN 配对验证相对 `UCB(8192)`：Mean `-53.7 ± 141.4`（`t=-0.38`，51W/49L），**P50 `+57.0` / P90 `+63.2` / P95 `+469.6` / P99 `+711.7`**，同时节省 **30.8%** rollout、整局提速 **1.18×**（20 局 `N=1024` 亦实现 P50/P90/P95/P99 全正向且提速 **1.49×**）；
-  2. **`scheme = "sh"` + `darc.enabled = true`（Wave 4A 保留）**：通过 `PairedQuantileSh`（首轮冻结上下文 + 每轮按 `darc::rank` 排序）驱动引擎级 CRN 配对 SH，与 `Race + D-ARC` 按 `scheme` 互斥分发、互不冲突；
-  3. **`scheme = "ucb"` + `darc.enabled = true`（兼容路径）**：为避免不等样本数下的尾部 $\operatorname{UCVaR}_\alpha$ 偏差，强制 `use_ucb = false` 回退均匀 CRN 采样（`cand × search_n`）。
+  1. **`scheme = "race"` + `darc.enabled = true`（备选路径，需关闭 APEX）**：自适应 CRN 配对 Racing 在首轮（64 局）后冻结 $(\lambda, z_{\text{luck}}, \sigma_{\text{rem}}, \text{Gate})$；$\lambda > 0$ 时每轮在同 $n$ 存活集上保护 D-ARC 首选及目标分不劣于均值头名的右尾候选免于均值 Z 检验误杀，终局仅在等样本数存活集 `alive` 上执行 `darc::pick`。（历史对照：2026-12-05 Wave 5 曾作默认，100 局 `N=8192` 非蒸馏 CRN 配对相对 `UCB(8192)` Mean `-53.7 ± 141.4`、P50 `+57.0` / P90 `+63.2` / P95 `+469.6` / P99 `+711.7`，节省 30.8% rollout、提速 1.18×。）
+  2. **`scheme = "sh"` + `darc.enabled = true`（对照路径）**：通过 `PairedQuantileSh`（首轮冻结上下文 + 每轮按 `darc::rank` 排序）驱动引擎级 CRN 配对 SH（需编译对照臂），与 `Race + D-ARC` 按 `scheme` 互斥分发；
+  3. **`scheme = "ucb"` + `darc.enabled = true`（对照兼容路径）**：为避免不等样本数下的尾部 $\operatorname{UCVaR}_\alpha$ 偏差，强制 `use_ucb = false` 回退均匀 CRN 采样（`cand × search_n`）。
 - **开启期约束**：`enabled = true` 时，构造期锁定主搜索器 `radical_factor_max = 0.0`、`record_ordered_rollouts = true` 并预建默认无偏复评器 `unbiased_eval_n = 256.min(search_n)`（外部显式调用 `.with_unbiased_eval_n(n)` 时按调用方覆盖）。
-- **跨仓边界**：D-ARC 数学与门控逻辑全部留在剧本仓；`umaai_next/` 仅提供无剧本语义的通用 `SearchScheme::Sh` 与排名回调钩子（默认 `Ucb` 逐位不变）。
+- **跨仓边界**：D-ARC 排序与 λ 调度本体位于引擎 `umaai_next/crates/umasim/src/search/objective/risk.rs`；剧本仓保留配置、门控与诊断接口；生产默认方案为 `Race`（`UCB`/`SH` 为对照臂）。
 
 ---
 
@@ -40,25 +40,25 @@
 3. **相对容差 $\delta(t)$**：当剩余不确定度 $\sigma_{\text{rem}}(t)$ 为有限正数时取 $\delta(t) = c_\delta \cdot \sigma_{\text{rem}}(t)$，否则回落绝对保底容差 $\delta_{\text{floor}}$。
 4. **连续缩放软罚与综合目标分**：
    $$J_a = (1 - \lambda)\overline{Z}_a + \lambda \operatorname{UCVaR}_\alpha(Z_a) - \mu \cdot \frac{\lambda}{\lambda_{\max}} \cdot \max\!\bigl(0,\; \text{median\_loss}_a - \delta(t)\bigr)$$
-   软罚随 $\lambda / \lambda_{\max}$ 连续趋零（无阶跃悬崖），且**绝不硬过滤**任何候选（低中位数但右尾极优的候选仍可在付罚后胜出）。
+   软罚随 $\lambda / \lambda_{\max}$ 连续趋零（无阶跃悬崖），且**绝不硬过滤**任何候选（低中位数但右尾极优的候选仍可在付罚后胜出）。当 $\mu = 0$（生产默认）时直接走零罚快路径，跳过 `paired_median_loss` 分配与排序（`median_loss = 0.0, penalty = 0.0`）。
 5. **平局决断**：按 `objective` 降序；`total_cmp` 严格相等时优先保留 `index == engine_pick`，其次取较小下标 `index`。
 
 ### 2.3 安全门控 `Gate`
 
-`Gate { early_turn, obligation_pending, checkpoint_tight, ill }` 任一字段为 `true` 时 `!gate.is_safe()`，强制压零 $\lambda$：
+`Gate { early_turn, obligation_pending, scenario_blocked, ill }` 任一字段为 `true` 时 `!gate.is_safe()`，强制压零 $\lambda$：
 
 | 字段 | 判定来源 | 说明 |
 |---|---|---|
 | `early_turn` | `game.turn() < min_turn`（默认 `12`） | 早盘保护回合未过，与 `[p90].guard_turn` 对齐，屏蔽早盘极小方差噪声 |
 | `obligation_pending` | `game.is_obligation_pending(2)`（`DARC_OBLIGATION_SLACK = 2`） | `free_race_progress()` 满足 `left <= need + 2`，自选比赛义务区间临近保护 |
-| `checkpoint_tight` | `game.is_checkpoint_tight(6)`（`DARC_GATE_HORIZON = 6`） | 未来 6 回合内有尚未达标的発表会 / 本番检查点 |
+| `scenario_blocked` | `game.is_checkpoint_tight(6)`（`DARC_GATE_HORIZON = 6`） | 未来 6 回合内有尚未达标的発表会 / 本番检查点 |
 | `ill` | `!game.uma().flags.ill.is_empty()` | 马娘存在任意异常状态 |
 
 ### 2.4 默认超参（`[search.darc]`）
 
 | 参数 | 默认值 | 校验约束 | 含义 |
 |---|---:|---|---|
-| `enabled` | `true` | — | 总开关（Wave 5 起默认开启，配合 `scheme = "race"`） |
+| `enabled` | `false` | — | 总开关（默认关闭；生产默认已切为 `Race + APEX`，需关闭 APEX 后按需开启） |
 | `alpha` | `0.15` | $(0, 1]$ | $\operatorname{UCVaR}_\alpha$ 右尾分位带宽 |
 | `lambda_max` | `0.35` | $[0, 1]$ | 风险预算上限 $\lambda_{\max}$ |
 | `k` | `2.5` | $> 0$ | Logistic 斜率 |
@@ -67,8 +67,13 @@
 | `lambda_eps` | `0.02` | $[0, 1)$ | 硬死区预算下界（$\lambda_{\text{raw}} < \lambda_\varepsilon \Rightarrow \lambda = 0$） |
 | `delta_ratio` | `0.15` | $\ge 0$ | 相对中位数容差系数 $c_\delta$ |
 | `delta_floor` | `150.0` | $\ge 0$ | 无 $\sigma_{\text{rem}}(t)$ 时的保底容差 $\delta_{\text{floor}}$ |
-| `mu` | `6.0` | $\ge 0$ | 连续中位数护栏软罚系数 |
+| `mu` | `0.0` | $\ge 0$ | 连续中位数护栏软罚系数（默认 `0.0` 走零罚快路径；保留 `mu`/`delta_ratio`/`delta_floor` 供覆盖层按需启用） |
 | `min_turn` | `12` | `0..=77` | 早盘保护回合数（$t < \text{min\_turn} \Rightarrow \lambda = 0$，与 `[p90].guard_turn` 同口径） |
+
+> **默认 `mu = 0.0` 实测依据（`N = 512 × 100` 局同种子 CRN，`scheme = "race" + darc`）**：
+> - 带蒸馏档（历史 `distilled.toml`，现已分置为 `distilled_darc.toml`）：`mu = 0.0` 相对 `mu = 6.0` Mean `-0.4 ± 2.2`（`t = -0.19`，1W/98T/1L），P10/P95/P99 差均为 `0.0`，P50 `+25.0`；`mu = 1.0` 亦统计持平（Mean `-1.7 ± 1.7`，`t = -1.00`）。
+> - 非蒸馏档（`--no-distilled`）：`mu = 0.0` 与 `mu = 1.0` 100/100 局完全一致，相对 `mu = 6.0` Mean `-1.1 ± 1.1`（`t = -1.00`，0W/99T/1L），P10/P50/P90/P95/P99 差全为 `0.0`。
+> - 现有死区参数下中位数软罚几乎不改变决策；默认设 `mu = 0.0` 零分位回归且触发零罚快路径，同时保留 `mu` / `delta_ratio` / `delta_floor` 字段兼容覆盖层按需启用。
 
 ---
 

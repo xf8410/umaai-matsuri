@@ -1,6 +1,6 @@
 //! 搜索蒸馏档经 bench game 加载的回归覆盖。
 //!
-//! 断言只锁「关系」（同目录 `distilled.toml` == 文件加载、关闭 == 纯手写、零权重 == 纯手写），
+//! 断言只锁「关系」（同目录 `distilled_{darc,apex}.toml` == 文件加载、关闭 == 纯手写、零权重 == 纯手写），
 //! 不锁具体分数，避免数据 / 版本漂移导致门禁误红。
 use std::process::{Command, Output};
 
@@ -30,13 +30,11 @@ fn score(out: &Output) -> i32 {
 
 #[test]
 fn policy_sources_agree_and_switch_off_returns_to_plain() {
-    const V2_POLICY: &str = "data/distilled.toml";
-    const V1_POLICY: &str = "benchmark/policies/distilled-v1.json";
+    const DEFAULT_POLICY: &str = "data/distilled_apex.toml";
     let inline = game(&["--search-n", "0"]);
-    let file_v2 = game(&["--distilled-policy", V2_POLICY]);
-    let file_v1 = game(&["--distilled-policy", V1_POLICY]);
+    let file_v4 = game(&["--distilled-policy", DEFAULT_POLICY]);
     let plain = game(&["--search-n", "0", "--no-distilled"]);
-    for out in [&inline, &file_v2, &file_v1, &plain] {
+    for out in [&inline, &file_v4, &plain] {
         assert!(
             out.status.success(),
             "{}",
@@ -51,18 +49,13 @@ fn policy_sources_agree_and_switch_off_returns_to_plain() {
     }
     assert_eq!(
         score(&inline),
-        score(&file_v2),
-        "同目录 distilled.toml 与文件加载必须同分"
+        score(&file_v4),
+        "同目录 distilled_apex.toml 与文件加载必须同分"
     );
     assert_ne!(
         score(&inline),
         score(&plain),
         "--no-distilled 必须真的关闭蒸馏（防止参数被静默忽略）"
-    );
-    assert_ne!(
-        score(&file_v1),
-        score(&plain),
-        "v1 JSON 权重必须保持向后兼容并生效"
     );
 }
 
@@ -72,19 +65,26 @@ fn zero_weights_match_plain_trainer() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("distilled_zero");
     std::fs::create_dir_all(&dir).expect("建临时目录");
     let path = dir.join("zero.json");
-    let groups = (0..15)
-        .map(|_| "[0.0, 0.0, 0.0]")
-        .collect::<Vec<_>>()
-        .join(", ");
-    let board = (0..2)
-        .map(|_| "[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]")
-        .collect::<Vec<_>>()
-        .join(", ");
-    std::fs::write(
-        &path,
-        format!("{{\"groups\": [{groups}], \"board\": [{board}]}}"),
-    )
-    .expect("写零权重");
+    let h = matsuri_core::DISTILLED_HIDDEN_DIM;
+    let s = matsuri_core::DISTILLED_STATE_DIM;
+    let c = matsuri_core::DISTILLED_CAND_DIM;
+    let g = matsuri_core::DISTILLED_GROUPS;
+    let w_state = vec![vec![0.0_f32; s]; h];
+    let w_cand = vec![vec![0.0_f32; c]; h];
+    let group_bias = vec![vec![0.0_f32; h]; g];
+    let b1 = vec![0.0_f32; h];
+    let w2 = vec![0.0_f32; h];
+    let payload = serde_json::json!({
+        "version": matsuri_core::DISTILLED_VERSION,
+        "hidden": h,
+        "w_state": w_state,
+        "w_cand": w_cand,
+        "group_bias": group_bias,
+        "b1": b1,
+        "w2": w2,
+        "b2": 0.0
+    });
+    std::fs::write(&path, payload.to_string()).expect("写零权重");
     let path_str = path.to_string_lossy().to_string();
     let zero = game(&["--distilled-policy", path_str.as_str()]);
     let plain = game(&["--search-n", "0", "--no-distilled"]);
@@ -98,7 +98,7 @@ fn zero_weights_match_plain_trainer() {
 
 #[test]
 fn conflicting_flags_are_rejected() {
-    const POLICY: &str = "benchmark/policies/distilled-v1.json";
+    const POLICY: &str = "data/distilled_darc.toml";
     let search_conflict = game(&["--distilled-policy", POLICY, "--search-n", "64"]);
     assert!(!search_conflict.status.success());
     assert!(String::from_utf8_lossy(&search_conflict.stderr).contains("--distilled-policy"));
@@ -112,7 +112,8 @@ fn conflicting_flags_are_rejected() {
 fn external_matsuri_config_falls_back_to_repo_distilled() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ext_matsuri_cfg");
     std::fs::create_dir_all(&dir).expect("建临时目录");
-    let _ = std::fs::remove_file(dir.join("distilled.toml"));
+    let _ = std::fs::remove_file(dir.join("distilled_apex.toml"));
+    let _ = std::fs::remove_file(dir.join("advice_head_apex.toml"));
     let src = matsuri_core::testing::repo_root().join("data/matsuri_config.toml");
     let ext_cfg = dir.join("matsuri_config.toml");
     std::fs::copy(&src, &ext_cfg).expect("复制 matsuri_config.toml 到临时目录");
@@ -138,11 +139,59 @@ fn external_matsuri_config_falls_back_to_repo_distilled() {
     assert_eq!(
         score(&ext),
         score(&inline),
-        "外部 --matsuri-config 无同目录 distilled.toml 时必须回退仓内 data/distilled.toml"
+        "外部 --matsuri-config 无同目录 distilled_apex.toml 时必须回退仓内 data/distilled_apex.toml"
     );
     assert_eq!(
         score(&ext_plain),
         score(&plain),
         "外部 --matsuri-config 配合 --no-distilled 必须仍可显式关闭蒸馏"
+    );
+}
+
+#[test]
+fn darc_config_auto_loads_darc_weights() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ext_darc_cfg");
+    std::fs::create_dir_all(&dir).expect("建临时目录");
+    let _ = std::fs::remove_file(dir.join("distilled_darc.toml"));
+    let _ = std::fs::remove_file(dir.join("advice_head_darc.toml"));
+    let base_text = std::fs::read_to_string(
+        matsuri_core::testing::repo_root().join("data/matsuri_config.toml"),
+    )
+    .expect("读默认 matsuri_config.toml")
+    .replace("\r\n", "\n");
+    let darc_text = base_text
+        .replacen(
+            "[search.apex]\nenabled = true",
+            "[search.apex]\nenabled = false",
+            1,
+        )
+        .replacen(
+            "[search.darc]\nenabled = false",
+            "[search.darc]\nenabled = true",
+            1,
+        );
+    assert_ne!(darc_text, base_text, "应成功切换为 D-ARC 配置");
+    let darc_cfg = dir.join("matsuri_config.toml");
+    std::fs::write(&darc_cfg, darc_text).expect("写 D-ARC 配置");
+    let darc_path = darc_cfg.to_string_lossy().to_string();
+
+    let darc_auto = game(&["--search-n", "0", "--matsuri-config", darc_path.as_str()]);
+    let darc_explicit = game(&[
+        "--distilled-policy",
+        "data/distilled_darc.toml",
+        "--advice-head",
+        "data/advice_head_darc.toml",
+    ]);
+    for out in [&darc_auto, &darc_explicit] {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_eq!(
+        score(&darc_auto),
+        score(&darc_explicit),
+        "D-ARC 配置必须自动回退并载入 data/distilled_darc.toml 与 data/advice_head_darc.toml"
     );
 }

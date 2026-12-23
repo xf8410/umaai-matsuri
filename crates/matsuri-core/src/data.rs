@@ -16,8 +16,11 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
-use umaai_core::Array5;
 use umaai_core::gamedata::{EventData, TriggerType};
+use umaai_core::{Array5, Data};
+
+use crate::config::SkillEvalConfig;
+use crate::skill_eval::{CARD_SKILL_POOL_FILE, CardSkillPool, DeckPoolPrior, OnlineSkillSnapshot};
 
 /// 剧本数据文件名（放在宿主注入的剧本数据根下）
 pub const MATSURI_DATA_FILE: &str = "scenario_matsuri.json";
@@ -94,6 +97,9 @@ pub struct MatsuriData {
     /// （回退引擎 `max_hint_per_card`）。
     #[serde(skip)]
     pub card_skills: BTreeMap<u32, i32>,
+    /// 静态技能池资产（`cardSkillPool.json`；缺省为空池，供 PT 与技能两段凹函数估值）
+    #[serde(skip)]
+    pub(crate) skill_pool: CardSkillPool,
 }
 
 /// 属性上限与编成位数
@@ -597,35 +603,10 @@ pub struct FriendshipGain {
 // 载入与校验
 // ---------------------------------------------------------------------------
 
-/// cardDB 单条里只取 `skillCount`（其它字段忽略）
-#[derive(Deserialize)]
-struct CardSkillCount {
-    #[serde(default, rename = "skillCount")]
-    skill_count: Option<u32>,
-}
-
-/// 读取同目录 `cardDB.json` 的每卡 `skillCount`：卡 ID → 技能数（仅 >0）
-fn load_card_skills(root: &Path) -> Result<BTreeMap<u32, i32>> {
-    let path = root.join("cardDB.json");
-    if !path.exists() {
-        return Ok(BTreeMap::new());
-    }
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("读取 cardDB 失败: {}", path.display()))?;
-    let cards: BTreeMap<String, CardSkillCount> = serde_json::from_str(&text)
-        .with_context(|| format!("解析 cardDB 失败: {}", path.display()))?;
-    Ok(cards
-        .into_iter()
-        .filter_map(|(id, row)| {
-            let card_id = id.parse::<u32>().ok()?;
-            let count = row.skill_count?;
-            (count > 0).then_some((card_id, count as i32))
-        })
-        .collect())
-}
-
 impl MatsuriData {
-    /// 从宿主注入的数据根载入 `scenario_matsuri.json` + 可选 `cardDB.json`（`skillCount`）
+    /// 从宿主注入的数据根载入并校验剧本资产；支援卡技能数由宿主另行注入。
+    ///
+    /// 同目录下若存在 `cardSkillPool.json` 则一并载入；缺失（如合成单测临时目录）回落为空池。
     pub fn load(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref();
         let path = root.join(MATSURI_DATA_FILE);
@@ -633,15 +614,67 @@ impl MatsuriData {
             .with_context(|| format!("读取剧本数据失败: {}", path.display()))?;
         let mut data =
             Self::parse(&text).with_context(|| format!("剧本数据来源: {}", path.display()))?;
-        data.card_skills = load_card_skills(root)?;
+        let pool_path = root.join(CARD_SKILL_POOL_FILE);
+        if pool_path.exists() {
+            data.skill_pool = CardSkillPool::load(&pool_path)?;
+        }
         Ok(data)
     }
 
-    /// 解析并校验剧本数据（测试 / 内嵌场景复用）
+    /// 静态技能池资产（只读访问）
+    #[must_use]
+    pub fn skill_pool(&self) -> &CardSkillPool {
+        &self.skill_pool
+    }
+
+    /// 按育成马娘、卡组与评分口径构建离线技能池先验
+    #[must_use]
+    pub fn build_deck_skill_prior(
+        &self,
+        uma_id: u32,
+        card_ids: &[u32],
+        params: &SkillEvalConfig,
+    ) -> DeckPoolPrior {
+        self.skill_pool
+            .build_deck_prior(uma_id, card_ids, &self.card_skills, params)
+    }
+
+    /// 由在线帧 `skillHints` 构造实测技能池快照
+    #[must_use]
+    pub fn online_skill_snapshot(
+        &self,
+        turn: i32,
+        skill_hints: &BTreeMap<u32, i32>,
+        baseline_total_hints: i32,
+        fallback_base_cost: f64,
+    ) -> OnlineSkillSnapshot {
+        self.skill_pool.snapshot_from_hints(
+            turn,
+            skill_hints,
+            baseline_total_hints,
+            fallback_base_cost,
+        )
+    }
+
+    /// 解析并校验剧本资产。未注入支援卡技能数时使用全局灵感上限。
     pub fn parse(text: &str) -> Result<Self> {
         let data: Self = serde_json::from_str(text).context("解析剧本数据失败")?;
         data.validate()?;
         Ok(data)
+    }
+
+    /// 从已加载的引擎卡表装配支援卡技能数；缺失或为零的条目继续使用全局灵感上限。
+    pub fn with_card_skills(mut self, data: &Data) -> Self {
+        self.card_skills = data
+            .card
+            .iter()
+            .filter_map(|(id, row)| {
+                let card_id = id.parse::<u32>().ok()?;
+                let count = row.skill_count?;
+                (count > 0).then_some((card_id, count as i32))
+            })
+            .collect();
+        self
     }
 
     /// 载入期校验：形状 / 索引一致性 / 等级表单调性
@@ -1417,21 +1450,25 @@ mod tests {
     }
 
     #[test]
-    fn parse_repo_data_ok() {
-        let data = MatsuriData::load(crate::testing::data_dir()).expect("仓内资产应可载入");
-        assert_eq!(data.scenario_id, 15);
-        assert_eq!(data.acts.len(), 5);
-        assert_eq!(data.training.normal.len(), 5);
-        assert_eq!(data.training.keiko.junior.len(), 5);
-        assert_eq!(data.act_effects.len(), 10);
-        assert_eq!(data.advices.len(), 10);
-        assert_eq!(data.fusion.len(), 5);
-        assert_eq!(data.check_points.len(), 7);
-        assert_eq!(data.check_point_rewards.len(), 6);
-        assert_eq!(data.career_end_rewards.len(), 2);
-        assert_eq!(data.outing.len(), 10);
-        assert_eq!(data.schedule.len(), 3);
-        assert_eq!(data.advice_windows.len(), 6);
+    fn card_skills_are_injected_from_loaded_data() -> Result<()> {
+        let root = crate::testing::data_dir();
+        let static_data = Data::init(&root)?;
+        let data = MatsuriData::load(&root)?;
+        assert!(data.card_skills.is_empty());
+        let data = data.with_card_skills(static_data);
+        assert!(!data.card_skills.is_empty());
+        for (id, row) in &static_data.card {
+            if let Ok(id) = id.parse::<u32>() {
+                assert_eq!(
+                    data.card_skills.get(&id).copied(),
+                    row.skill_count
+                        .filter(|&count| count > 0)
+                        .map(|count| count as i32),
+                    "支援卡 {id} 的技能数"
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

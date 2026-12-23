@@ -13,7 +13,6 @@ pub mod distribute;
 pub mod event;
 pub mod festa;
 pub mod person;
-pub mod race_table;
 pub mod restore;
 pub mod roster;
 pub mod settle;
@@ -35,6 +34,7 @@ use umasim::game::base::BaseGame;
 use umasim::game::{CardTrainingEffect, Game, InheritInfo, SupportCard, TrainingBasicTable};
 
 pub use action::Action;
+pub use advice::{FusionPlan, FusionStep};
 pub use deck::{DeckError, DeckReport, DeckWarning};
 pub use person::{MatsuriPerson, PersonOrigin};
 pub use stage::{CampState, Stage, TurnPlan, URA_START_TURN};
@@ -45,6 +45,7 @@ pub use view::{
 };
 
 use crate::data::{ActLevelEffect, CheckPointResult, MatsuriData};
+use crate::skill_eval::{DeckPoolPrior, OnlineSkillSnapshot};
 
 /// 剧本机制启动回合（0 基）：神驹加入 / 首次传授在 turn 2
 ///
@@ -295,6 +296,10 @@ pub struct MatsuriGame {
     pub train_level_bonus: Array5,
     /// 剧本配置（全局 `[pre]` / `[search]` + 本次跑局的卡组参数；默认层 = 仓内 `matsuri_config.toml`）
     pub config: crate::MatsuriConfig,
+    /// 离线卡组技能池先验（建局 / 换配置时算定，rollout 零分配拷贝）
+    skill_pool_prior: DeckPoolPrior,
+    /// 在线帧实测技能池快照（`restore` 注入；离线局为 `None`，rollout 零分配拷贝）
+    online_skill_snapshot: Option<OnlineSkillSnapshot>,
 }
 
 impl Deref for MatsuriGame {
@@ -481,8 +486,14 @@ impl MatsuriGame {
             kensan_pending: false,
             train_level_bonus: [0; 5],
             config: crate::MatsuriConfig::default(),
+            skill_pool_prior: DeckPoolPrior {
+                n_deck: 0.0,
+                avg_base_cost: 0.0,
+            },
+            online_skill_snapshot: None,
         };
         game.deck_kinds_ge5 = game.compute_deck_kinds_ge5();
+        game.rebuild_skill_pool_prior();
         Ok(game)
     }
 
@@ -533,7 +544,82 @@ impl MatsuriGame {
             *dst = *src;
         }
         self.base.inherit.extra_count = extra;
+        self.rebuild_skill_pool_prior();
         self
+    }
+
+    /// 按当前卡组与评分配置重算离线技能池先验
+    pub(crate) fn rebuild_skill_pool_prior(&mut self) {
+        let card_ids: Vec<u32> = self.base.deck.iter().map(|card| card.card_id).collect();
+        self.skill_pool_prior = self.data.build_deck_skill_prior(
+            self.base.uma.uma_id,
+            &card_ids,
+            &self.config.score.skill_eval,
+        );
+    }
+
+    /// 计算当前局面的 PT 技能估值两分量 `(有效区评分, 溢出区评分)`
+    pub(crate) fn eval_skill_score_parts(&self) -> (f64, f64) {
+        let params = &self.config.score.skill_eval;
+        let uma = self.uma();
+        let (n_end, total_base_cost, total_hints) = crate::skill_eval::resolve_terminal_pool(
+            self.skill_pool_prior,
+            self.online_skill_snapshot,
+            uma.total_hints,
+            params,
+        );
+        let qie_discount = crate::skill_eval::qie_discount_of(&uma.flags);
+        crate::skill_eval::eval_skill_score_parts(
+            f64::from(uma.skill_pt),
+            n_end,
+            total_base_cost,
+            total_hints,
+            qie_discount,
+            params,
+        )
+    }
+
+    /// 两段凹技能池经济无量纲摘要 `(pt_sat, hint_sat, qie_norm)`（供 v4/v2 推演头共享，0 堆分配）
+    ///
+    /// - `pt_sat = (skill_pt / C_max).clamp(0.0, 1.5)`（`0.78` 为拐点 `C_knee`，`1.0` 为有效区上限 `C_max`）；
+    /// - `hint_sat = (h_bar / 5.0).clamp(0.0, 1.0)`；
+    /// - `qie_norm = (qie_discount / 0.10).clamp(0.0, 1.0)`（无 `0.0` / 小切 `0.4` / 切者 `1.0`）。
+    pub(crate) fn skill_pool_economy(&self) -> (f32, f32, f32) {
+        let params = &self.config.score.skill_eval;
+        let uma = self.uma();
+        let (n_end, total_base_cost, total_hints) = crate::skill_eval::resolve_terminal_pool(
+            self.skill_pool_prior,
+            self.online_skill_snapshot,
+            uma.total_hints,
+            params,
+        );
+        let q = crate::skill_eval::qie_discount_of(&uma.flags).clamp(0.0, 0.50);
+        let n = n_end.max(1.0);
+        let h_bar = (total_hints / n).clamp(0.0, 5.0);
+        let f0 = 1.0 / (1.0 - q);
+        let f5 = 1.0 / (0.60 - q);
+        let mult = f0 + (f5 - f0) * (h_bar / 5.0);
+        let c_max = (total_base_cost / mult).max(0.0);
+        let pt_sat = if c_max > 1.0 {
+            (f64::from(uma.skill_pt.max(0)) / c_max).clamp(0.0, 1.5) as f32
+        } else {
+            0.0
+        };
+        let hint_sat = (h_bar / 5.0).clamp(0.0, 1.0) as f32;
+        let qie_norm = (q / 0.10).clamp(0.0, 1.0) as f32;
+        (pt_sat, hint_sat, qie_norm)
+    }
+
+    /// 离线技能池先验快照（值拷贝）
+    #[must_use]
+    pub fn skill_pool_prior(&self) -> DeckPoolPrior {
+        self.skill_pool_prior
+    }
+
+    /// 在线帧实测技能池快照（离线局为 `None`）
+    #[must_use]
+    pub fn online_skill_snapshot(&self) -> Option<OnlineSkillSnapshot> {
+        self.online_skill_snapshot
     }
 
     /// 演目 Lv 上限（仅支持 SSR 吾妻 → 带友人档 10）
@@ -557,7 +643,7 @@ impl MatsuriGame {
         if uma.proper_ground.len() != 2 || uma.proper_distance.len() != 4 {
             return Ok(());
         }
-        let merged = crate::game::race_table::merge_race_grades(
+        let merged = umaai_core::race_grades::merge_by_aptitude(
             tables,
             [uma.proper_ground[0], uma.proper_ground[1]],
             [
@@ -573,7 +659,7 @@ impl MatsuriGame {
 
     /// 替换比赛等级表并重算自选比赛区间掩码
     ///
-    /// 适性过滤（`race_table::merge_race_grades`）改表后调用：`free_races` 的掩码是从
+    /// 适性过滤（`race_grades::merge_by_aptitude`）改表后调用：`free_races` 的掩码是从
     /// 等级表算出的派生态，不重算会继续按旧表走。帧内适性可能被继承提升，故在线每帧重算。
     pub fn set_race_grades(&mut self, grades: Vec<i32>) -> Result<()> {
         self.base.race_grades = Arc::new(grades);
@@ -854,6 +940,25 @@ impl MatsuriGame {
         self.deck_kinds_ge5
     }
 
+    /// 按指定回合判断人头是否已登场（供 `Game::person_is_available` 与教诲窗口下回合视角共享）
+    pub(crate) fn person_is_available_at(&self, person_index: usize, turn: i32) -> bool {
+        let Some(person) = self.persons.get(person_index) else {
+            return false;
+        };
+        match person.origin {
+            PersonOrigin::Card => true,
+            PersonOrigin::Friend => turn >= 2,
+            PersonOrigin::Guest => {
+                turn >= person.avail_turn
+                    && (!person.needs_great_success
+                        || self.check_points[1] == CheckPointResult::GreatSuccess)
+            }
+            // 理事长：本剧本 T1 起才出现（真机口径；引擎基础局默认 T0 起）
+            PersonOrigin::Yayoi => turn >= 1,
+            PersonOrigin::Reporter => turn >= 13,
+        }
+    }
+
     /// 建局时算一次编成覆盖的支援卡类型数（7 类：5 训练 + 友人 / 团队）
     fn compute_deck_kinds_ge5(&self) -> bool {
         let mut types = [false; 7];
@@ -919,6 +1024,8 @@ impl MatsuriGame {
             kensan_pending: self.kensan_pending,
             train_level_bonus: self.train_level_bonus,
             config: self.config.clone(),
+            skill_pool_prior: self.skill_pool_prior,
+            online_skill_snapshot: self.online_skill_snapshot,
         }
     }
 

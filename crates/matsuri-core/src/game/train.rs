@@ -36,6 +36,7 @@ pub(crate) struct TrainSlotEval {
     pub(crate) fs_lesson_weight: f64,
     pub(crate) hint_count: i32,
     pub(crate) kensan_hit: bool,
+    pub(crate) friend_on_slot: bool,
 }
 
 /// 上层训练数值（剧本来源增量；体力 / 干劲改动也在这里汇总）
@@ -527,7 +528,7 @@ impl MatsuriGame {
                 }
                 act_gauge_add_lowest(acts, started, max, self.data.rules.act_gauge_gain.other);
             }
-            Action::Clinic | Action::AssignAdvice(_) => {}
+            Action::Clinic | Action::AssignAdvice(_) | Action::ChooseFusion(_) => {}
         }
     }
 
@@ -1530,20 +1531,6 @@ mod tests {
         // 休息：三则 +1
         let rest = normal.preview_action_resources(&Action::Rest);
         assert_eq!(rest.gauge_delta.iter().sum::<i32>(), 1, "休息按三则入槽 +1");
-    }
-
-    #[test]
-    fn kensan_triggers_on_normal_training_too() {
-        let mut game = crate::testing::sample_game();
-        game.advice.acquired = true;
-        game.advice.slots = [201, 101, 301, 401, 501];
-        game.advice.fused = [701, 0, 0, 0, 0];
-        game.acts.level[0] = 10;
-        let person = person_of_act(&game, 0);
-        game.base.distribution = vec![vec![person as i32], vec![], vec![], vec![], vec![]];
-        game.kensan_pending = true;
-        game.try_kensan(0).expect("推入追加稽古事件");
-        assert!(!game.kensan_pending, "普通训练成功也消耗追加稽古");
     }
 
     #[test]

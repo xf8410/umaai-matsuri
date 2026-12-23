@@ -10,7 +10,7 @@ publish.workspace = true
 # 性能测量入口：手写档整局 / 决策链分段 / 搜索固定根
 [[bin]]
 name = "bench"
-path = "src/bin/bench.rs"
+path = "src/bin/bench/main.rs"
 
 # 开局预设扫参：blue_count × extra_count 枚举 / 评估
 [[bin]]
@@ -35,6 +35,8 @@ path = "src/bin/rhythm.rs"
 [features]
 # CPU 剖面（pprof）：只在 bench 的 `prof` 子命令用到，默认不编译、不进 core / 下游
 profile = ["dep:pprof"]
+# 审计对照臂（UCB / SH 分配）：默认不编入，生产构建选中会明确报错
+audit-arms = ["umasim/audit-arms"]
 
 [dependencies]
 matsuri-core.workspace = true

@@ -2,18 +2,18 @@
 
 > **前期验证以对话核对为主**：机制以 [`mechanism.md`](mechanism.md) 与 [`stubs.md`](stubs.md) 为准，不用测试代替机制确认。
 > **环境与基准约定**：测试路径统一经 `matsuri_core::testing` 取仓根；**测试基准马娘 = 105902（目白多伯）**，106301 / 106302 仅作「铁心」专项验证（不作普适基线）。
-> **CI 门禁**：`cargo clippy --workspace --all-targets --offline -- -D warnings`（仅 Windows 侧运行）、`cargo fmt --all --check` 与 `deslop-please`。
-> **deslop 扫描**：按仓根 `.deslop.toml` 手工运行（只扫 Rust，`scripts/`、`benchmark/` 抑制；详见 [`../.deslop.toml`](../.deslop.toml)），暂未进 CI。
+> **CI 门禁**：`cargo fmt`（仓内 6 crate `--check`）、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --release` 与 `deslop-please --allow .deslop-please.allow`（当前 `continue-on-error: true`；详见 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）。
+> **Python 工具链单测**：`python -m unittest scripts/test_verify_tools.py scripts/test_peak_rollout.py scripts/test_peak_advice.py` 与 `python scripts/analyze_apex_ref.py --self-test`（覆盖验证合并、蒸馏拟合、P1-a/P1-b 冲顶训练与统计分析工具，离线可跑）。
 
 ## 1. 分 crate 测试布局
 
 | crate | 测试位置 | 定位与职责 |
 |---|---|---|
-| `matsuri-core` | 内联单测 + `tests/{data,mechanics,diag,search,restore,diag_advice_choice}.rs` | L1 单元、L2 仓内资产/配置、全流程机制集成、诊断静默、搜索与还原层守门 |
+| `matsuri-core` | 内联单测（含 `search/tests.rs` / `search/tests_extra.rs`、`value/{model,tests}.rs`）+ `tests/{data,mechanics,diag,search,restore}.rs` | L1 单元、L2 仓内资产/配置、全流程机制集成、诊断静默、搜索与还原层守门 |
 | `matsuri-sim` | `src/baseline.rs` 内联单测 | 基线 JSON 自检与合并标准误 × 相对容差判定（复跑入口在 `bench baseline`） |
 | `matsuri-cli` | 内联单测 + `tests/{manual,explain,search}_smoke.rs` | 面板呈现纯函数 + 手动/解释/搜索三档冒烟 |
 | `matsuri-ai` | 内联单测 | 帧解析（`charaEffects` / `storyId`）、按帧卡组选档、路由边界、回放顺序；原 `tests/{replay,advice_boundary,w2,layers,diag_advice_shift,diag_npc_roster}.rs` 只读仓外真机散帧，2026-11-16 删除 |
-| `matsuri-tools` | `src/stat.rs` 内联单测 + `src/bin/*`（`bench` / `review` / `rhythm` 等）+ `tests/distilled_policy.rs` | 复盘统计口径（配对差 / 分位 / 命中判定）+ 性能与基线测量工具（用法见 [`perf_profiling.md`](perf_profiling.md)）；`distilled_policy` 锁同目录 `distilled.toml` 与 `--distilled-policy` 文件同分、零权重退化手写、参数互斥 |
+| `matsuri-tools` | `src/stat.rs` 内联单测 + `src/bin/*`（`bench` / `review` / `rhythm` 等）+ `tests/distilled_policy.rs` | 复盘统计口径（配对差 / 分位 / 命中判定）+ 性能与基线测量工具（用法见 [`perf_profiling.md`](perf_profiling.md)）；`distilled_policy` 锁同目录 `distilled_{darc,apex}.toml` 按搜索方案自动载入与文件加载同分、零权重退化手写、参数互斥 |
 | `matsuri-launcher` | `src/{update,startup,main,program}.rs` 内联单测 | 四频道白名单守卫、启动自检汇总、菜单编号、`program` 解压与 `.old` 回滚 |
 
 ## 2. 核心守门职责（索引到文件）
@@ -21,7 +21,7 @@
 具体用例以源码为准，以下只列各测试文件的守门契约与边界：
 
 - **单元测试（内联）**：
-  - `core/src/{data,config,deck_config}.rs`：18 个顶层资产键校验、覆盖层边界（只认 `[pre]` / `[search]`；蒸馏权重走同目录 `distilled.toml`，权重须全部有限）、`[decks.*]` 深合并与 `variant` 显式约束。
+  - `core/src/{data,config,deck_config}.rs`：18 个顶层资产键校验、覆盖层边界（只认 `[pre]` / `[search]`；蒸馏与教诲权重按搜索方案走同目录 `*_darc.toml` / `*_apex.toml`，权重须全部有限）、`[decks.*]` 深合并与 `variant` 显式约束。
   - `core/src/game/{roster,stage,advice,distribute,train,event,settle,mod,view,diag}.rs`：担当五步分配、5 阶段链、合宿顺延、空窗期（68–71）/ URA（72–77）、教诲 120 排列与 801 约束、融合窗口落地（预设逐位一致 / 重复落地幂等 / 实机抢先融合时顶替 base）、社交人头唯一性与吾妻补稽古位、双层训练公式、S6 事件链与变胖、発表会/本番/育成终了、`MatsuriView` 只读幂等、预览零克隆不串味。
   - `core/src/{search,trainer,value,game/traits}.rs`：单决策流随机字、自选比赛期限只搜比赛、`pt_favor_rate` 搜索分、手写守门链、溢出与末段稽古估值。
   - `core/src/darc.rs`（`darc::tests`，19 个）：状态门控、配对样本排序与 `rank()` / `pick()`；重点守住 λ=0 保留引擎首选、λ>0 才计上尾与中位数软罚。单跑：`cargo test -p matsuri-core darc::tests`。
@@ -34,17 +34,15 @@
 - **还原层（`core/tests/restore.rs`）**：帧 → 局面 round-trip，守卫 T0/T1 重建、`charaId = 0` 容错、越界项丢弃、`charaEffects` 142 病种映射、本地 `storyId` 事件优先覆盖、帧越过自选比赛区间末未达标仍正常推进。
 - **诊断 / 搜索 / 冒烟**：
   - `core/tests/diag.rs`：`DiagGuard::suppress()` 静默不改变同种子终局。
-  - `core/tests/search.rs`：小预算（`search_n=1`）全流程可复现、全关搜索退化手写档、`fork_for_rollout` 跳过 `event_log`。
+  - `core/tests/search.rs`：小预算（`search_n=1`）全流程可复现、全关搜索退化手写档、`fork_for_rollout` 跳过 `event_log`、128 种子搜索根动作与常规训练随机流对齐。
   - `cli/tests/{manual,explain,search}_smoke.rs`：验证非 TTY 面板关键块、候选打分表（≥80 处）与 `[搜索]` 摘要输出；`cardtest` 同参数两次 diff 为空。
 
-随机流专项的配对场景、实测反例和仓根复跑命令见[评审复核 §8](review_status_2026-11-23.md#8-随机流第一步离线-release-配对实验)。其中锁位 seed sweep 和局包 7084 在线回放需显式运行，不由默认测试覆盖。
+### 本地高收益 `bench` 门禁（不进 CI，发版或核心改动后手动跑）
 
-### 手动 / 专项测试（`#[ignore]`，不进 CI）
-
-- **教诲微基准**：`cargo test --release -p matsuri-core microbench_participant_advice -- --ignored`
-- **搜索 N=1024 复现**：`cargo test --release -p matsuri-core search_1024_full_game_is_reproducible -- --ignored`
-- **教诲分配实测**：`cargo test --release -p matsuri-core --test diag_advice_choice -- --ignored`（默认 10 局 × N=2048，可设 `MATSURI_ADVICE_GAMES` / `MATSURI_ADVICE_N`；基线结论见 [`benchmark/_local/advice_choice/RESULT.md`](../benchmark/_local/advice_choice/RESULT.md)）
-- **启动器联网冒烟**：设 `MATSURI_SMOKE_INSTALL` 指向真实安装目录后跑 `cargo test -p matsuri-launcher smoke_live_inspect -- --ignored`
+- **快速综合门禁**：`./target/release/bench gate`（默认 64 局手写 CRN 蒸馏正向收益 + 32 局切状态单调性 `qiezhe > xiaoqie > none` + 默认 `Race + APEX` 固定根确定性与零 rollout 失败）
+- **热路径堆分配红线**：`./target/release/bench allocs --turn 32 --max-per-stage 5.0`
+- **零漂移与 D-ARC 死区门禁**：`./target/release/bench luck --games 20 --search-n 2048 --gate`（默认 APEX 零漂移校验）；`./target/release/bench luck --darc --games 20 --search-n 2048 --assert-darc-deadzone --gate`（D-ARC 零漂移与同口径 `trace.z_luck` 死区零偏离校验）
+- **教诲热链微基准**：`./target/release/bench micro --turn 32`（含 `advice_select_x*`）
 
 ## 3. 基线与复跑
 
@@ -57,25 +55,25 @@
 
 ## 4. 基线快照与档间差
 
-### 4.1 基线快照（2026-12-03 重录）
+### 4.1 基线快照（2026-12-22 重录）
 
-2026-12-03 重录：位移来自 2026-11-24 之后累积的未重录改动（零漂移 luck 残差、PR #15 合并等）；同日落地的适性合并经「临时禁用合并」对照确认不影响基线——两个档都不打自选赛（比赛数 = 目标赛 + URA），等级表不进入评分。默认卡组不变，1 耐位 `30324`、默认 `pt_favor_rate = 1.931954`：
+2026-12-22 重录：采用终局两段凹技能分口径（`[score.skill_eval]` + `data/cardSkillPool.json`）、搜索层 `pt_favor_rate = 1.0`、全链路 `pt_mean` 统一为纯 `uma.skill_pt`、默认搜索切换为 **`Race + APEX`**（`[search.apex] enabled = true`）、叠合 `hand_base` 4 处物理修准及 v4/v2 `H=32` 双头（`data/{distilled,advice_head}_apex.toml`）：
 
-| 档 | 训练员 | 局数 | 均分 | σ | PT（含 Hint） | 实际 PT（不含 Hint） | 位移 vs 上轮（2026-11-24） |
-|---|---|---:|---:|---:|---:|---:|---|
-| `a-normal` | 手写 | 100 | 82834.9 | 2780.5 | 12332.2 | 9520.8 | +125.9 / +73.8 |
-| `a-normal` | 搜索 N=8192 | 10 | 86446.3 | 1142.0 | 12827.1 | 9971.9 | +538.6 / +80.9 |
-| `b-ideal` | 手写 | 100 | 87765.6 | 1869.7 | 12920.9 | 10149.1 | +266.9 / +153.0 |
-| `b-ideal` | 搜索 N=8192 | 10 | 90131.2 | 466.6 | 13678.7 | 10852.8 | +164.9 / +103.2 |
+| 档 | 训练员 | 局数 | 均分 | σ | 纯技能 PT (`skill_pt`) | 位移 vs 2026-12-18 基线 |
+|---|---|---:|---:|---:|---:|---|
+| `a-normal` | 手写 | 100 | 84052.0 | 2148.5 | 9869.2 | +1220.8 / PT +85.7 |
+| `a-normal` | 搜索 N=8192 | 10 | 85629.1 | 810.2 | 10001.1 | +982.2 / PT +130.1 |
+| `b-ideal` | 手写 | 100 | 87967.1 | 1348.8 | 10417.1 | +564.0 / PT +35.7 |
+| `b-ideal` | 搜索 N=8192 | 10 | 89044.8 | 1271.2 | 10776.8 | +155.7 / PT +139.3 |
 
-> 「实际 PT」= `Uma.skill_pt`（终局面板「技能点」），不含 Hint 折算；「PT（含 Hint）」= `total_pt` = `floor(skill_pt + total_hints × 6.5)`，用于评分换算。
+> 自 2026-12-18 起 `pt_mean` 已统一为纯 `Uma.skill_pt`（终局面板「技能点」，不含 Hint 折算），不再使用旧 `total_pt` 线性换算口径。
 
 ### 4.2 MCTS − 手写 的差值（非配对口径）
 
-| 档 | 手写 | 搜索 | 差 | 合并标准误 | 相对 | PT 差 | 实际 PT 差 | 分数 σ |
-|---|---:|---:|---:|---:|---:|---:|---:|---|
-| `a-normal` | 82834.9 | 86446.3 | **+3611.4** | 455.8 | +4.36% | +494.9 | +451.1 | 2781 → 1142 |
-| `b-ideal` | 87765.6 | 90131.2 | **+2365.6** | 238.2 | +2.70% | +757.8 | +703.7 | 1870 → 467 |
+| 档 | 手写 | 搜索 | 差 | 合并标准误 | 相对 | 纯 PT 差 | 分数 σ |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `a-normal` | 84052.0 | 85629.1 | **+1577.1** | 334.4 | +1.88% | +131.9 | 2149 → 810 |
+| `b-ideal` | 87967.1 | 89044.8 | **+1077.7** | 424.0 | +1.23% | +359.7 | 1349 → 1271 |
 
 - **历史配对参照**：2026-11-08 旧配置（`pt_favor_rate = 1.7271`）曾测得同种子配对差 `+5899.1 ±1126.6`。
 - **`pt_favor_rate` 性质**：2026-11-08 扫测（1.0–3.0，N=2048 × 10 局）确认总分对 `favor` 不敏感（极差在 1 SE 噪声内），提高 `favor` 本质是**用面板分换 PT**（1.0 → 3.0 时 PT +590、非 PT 分 −801），当前默认由 GA 定为 `1.931954`。
