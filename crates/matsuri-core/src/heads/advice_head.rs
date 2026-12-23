@@ -544,15 +544,15 @@ mod tests {
         let mut slot = [[100.0f64; 5]; 5];
         let mut phys = [[80.0f64; 5]; 5];
         phys[4][0] = 8.0; // 501 落智力位：0.1 溢出量级
-        for act in 0..5 {
-            phys[act][1] = 0.0; // 物理严格零列
+        for row in &mut phys {
+            row[1] = 0.0; // 物理严格零列
         }
         apply_physical_correction(&mut slot, &phys);
         // 智力位被压到 phys + 0.35*col_max = 8 + 28，远低于好落位上限 80+28
         assert!((slot[4][0] - 36.0).abs() < 1e-9, "slot={}", slot[4][0]);
         assert!(slot[0][0] <= 108.0 && slot[0][0] == 100.0);
-        for act in 0..5 {
-            assert_eq!(slot[act][1], 0.0);
+        for row in &slot {
+            assert_eq!(row[1], 0.0);
         }
         // 只压不抬：头分低于上限的格保持原样
         let mut low = [[1.0f64; 5]; 5];
