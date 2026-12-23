@@ -430,10 +430,7 @@ pub(crate) const ADVICE_PHYS_MARGIN_RATIO: f64 = 0.35;
 /// 超物理格、不抬低估格：头把边际估平后，物理近零格（501 落智力位只剩
 /// 0.1 跨演目溢出、201/301 落 0 卡）不得再以与好落位同价的头分参与残差
 /// 槽停车竞争。物理严格零格上限为 0（泛化旧版无担当/纯卡效封顶）。
-pub(crate) fn apply_physical_correction(
-    slot: &mut [[f64; 5]; 5],
-    phys: &[[f64; 5]; 5],
-) {
+pub(crate) fn apply_physical_correction(slot: &mut [[f64; 5]; 5], phys: &[[f64; 5]; 5]) {
     for source in 0..5 {
         let col_max = (0..5).map(|act| phys[act][source]).fold(0.0f64, f64::max);
         for act in 0..5 {

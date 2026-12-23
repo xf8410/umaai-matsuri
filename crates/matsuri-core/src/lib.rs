@@ -40,8 +40,9 @@ pub use game::{
     restore_displayed_gain,
 };
 pub use heads::advice_head::{
-    self, ADVICE_ACT_DIM, ADVICE_EFFECT_DIM, ADVICE_FEAT_DIM, ADVICE_GLOBAL_DIM, ADVICE_INTER_DIM,
+    self, ADVICE_ACT_DIM, ADVICE_EFFECT_DIM, ADVICE_FEAT_DIM, ADVICE_GLOBAL_DIM,
     ADVICE_HEAD_APEX_FILE, ADVICE_HEAD_DARC_FILE, ADVICE_HEAD_VERSION, ADVICE_HIDDEN_DIM,
+    ADVICE_INTER_DIM,
     AdviceHead,
 };
 pub use heads::distilled_head::{

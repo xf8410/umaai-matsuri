@@ -392,8 +392,7 @@ pub(crate) fn cmd_advice_diag(env: &Env, args: &[String]) -> Result<()> {
             let hit32_n = u8::from(rk_n <= 32);
 
             {
-                let (slot_matrix, phys_matrix) =
-                    rollout_trainer.advice_slot_matrices(&wgame)?;
+                let (slot_matrix, phys_matrix) = rollout_trainer.advice_slot_matrices(&wgame)?;
                 let head_top24: Vec<serde_json::Value> = order_noroute
                     .iter()
                     .take(24)
