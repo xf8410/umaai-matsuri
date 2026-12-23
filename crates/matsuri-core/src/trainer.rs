@@ -125,7 +125,7 @@ impl MatsuriTrainer {
         self
     }
 
-    /// 提取当前教诲窗口 5×5 槽位对的 30 维无量纲特征（供离线宏观头采样与训练复用）
+    /// 提取当前教诲窗口 5×5 槽位对的 48 维无量纲特征（供离线宏观头采样与训练复用）
     pub fn extract_advice_slot_features(
         &self,
         game: &MatsuriGame,
@@ -137,6 +137,20 @@ impl MatsuriTrainer {
             self.ignore_route_prior,
         )?;
         Ok(model.advice_slot_features())
+    }
+
+    /// 导出当前教诲窗口校正后槽位矩阵与物理矩阵（`advice-diag` 诊断归因用）
+    pub fn advice_slot_matrices(
+        &self,
+        game: &MatsuriGame,
+    ) -> Result<([[f64; 5]; 5], [[f64; 5]; 5])> {
+        let model = Model::new_for_advice(
+            game,
+            &self.config.deck.trainer,
+            self.advice_head.as_deref(),
+            self.ignore_route_prior,
+        )?;
+        Ok(model.advice_slot_matrices())
     }
 
     /// 在普通动作打分阶段启用指定的搜索蒸馏权重。

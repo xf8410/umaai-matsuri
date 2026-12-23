@@ -19,7 +19,8 @@ use umasim::game::{Game, UmaFlagsExt};
 
 use crate::advice_effect::AdviceSlotEffect;
 use crate::advice_head::{
-    ADVICE_FEAT_DIM, AdviceActInputs, AdviceGlobalInputs, AdviceHead, concat_slot_features,
+    ADVICE_FEAT_DIM, AdviceActInputs, AdviceGlobalInputs, AdviceHead, apply_physical_correction,
+    concat_slot_features, extract_interaction_features,
     extract_act_features, extract_effect_features, extract_global_features,
 };
 use crate::deck_config::{AdviceWeights, TrainerConfig, ValueWeights};

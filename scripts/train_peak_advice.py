@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """纯 NumPy 教诲宏观排序头 PKPO (max@K LOO) + CeSoR + PPO-Clip + 反向 KL 锚定闭环训练脚本。
 
-针对 `AdviceHead` v2（`36 -> 32 -> 1` ReLU MLP，1,217 参数，无残差项）：
-1. 从 `data/advice_head_darc.toml` 或 ExIt 权重热启（保持 `version = 2, hidden = 32`，`b2 = 0` 固定）；
+针对 `AdviceHead` v3（`48 -> 32 -> 1` ReLU MLP，1,601 参数，无残差项）：
+1. 从 `data/advice_head_darc.toml` 或 ExIt 权重热启（保持 `version = 3, hidden = 32`，`b2 = 0` 固定）；
 2. 每轮在 3 套主训练卡组（`default` / `stamina_build` / `wisdom_build`，严禁影子卡组）上
    调用 `target/release/bench.exe rl-advice-sample` 并行采样紧凑 `.rladv` v1 轨迹；
    普通动作基策默认叠加 `data/distilled_apex.toml`（可通过 `--distilled-policy` 指定）；
@@ -73,7 +73,7 @@ assert WIN_DTYPE.itemsize == 20 + N_SLOTS * N_SLOTS * FEAT_DIM * 4
 
 
 def load_advice_toml(path: Path) -> dict:
-    """加载 `version = 2` 的 `advice_head.toml` 原始权重。"""
+    """加载 `version = 3` 的 `advice_head.toml` 原始权重。"""
     raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     ver = int(raw["version"])
     if ver != ADVICE_VERSION:

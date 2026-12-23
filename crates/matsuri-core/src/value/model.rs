@@ -439,8 +439,8 @@ impl<'a> Model<'a> {
         Ok(model)
     }
 
-    /// 构造 v2 教诲窗口全局特征与 5 演目上下文特征（供采样导出与三级预计算推理共享）
-    fn build_advice_v2_inputs(
+    /// 构造 v3 教诲窗口全局特征与 5 演目上下文特征（供采样导出与三级预计算推理共享）
+    fn build_advice_v3_inputs(
         &self,
         actx: &AdviceCtx,
     ) -> (AdviceGlobalInputs, [AdviceActInputs; 5]) {
@@ -497,11 +497,11 @@ impl<'a> Model<'a> {
         (global, acts)
     }
 
-    /// 提取当前教诲窗口全部 5×5 槽位对的 36 维无量纲特征（供离线采样与宏观头推理共用）
+    /// 提取当前教诲窗口全部 5×5 槽位对的 48 维无量纲特征（供离线采样与宏观头推理共用）
     pub(crate) fn advice_slot_features(&self) -> [[[f32; ADVICE_FEAT_DIM]; 5]; 5] {
         let actx = self.build_advice_ctx();
         let camp_active = actx.camp_turns > 0.0;
-        let (global_in, acts_in) = self.build_advice_v2_inputs(&actx);
+        let (global_in, acts_in) = self.build_advice_v3_inputs(&actx);
         let global_feats = extract_global_features(&global_in);
         let mut out = [[[0.0f32; ADVICE_FEAT_DIM]; 5]; 5];
         for (act, row) in out.iter_mut().enumerate() {
@@ -510,7 +510,8 @@ impl<'a> Model<'a> {
             for (source, cell) in row.iter_mut().enumerate() {
                 let effect = self.game.advice_effect_of(source, level);
                 let eff_feats = extract_effect_features(&effect, camp_active);
-                *cell = concat_slot_features(&eff_feats, &act_feats, &global_feats);
+                let inter_feats = extract_interaction_features(&eff_feats, &act_feats);
+                *cell = concat_slot_features(&eff_feats, &act_feats, &global_feats, &inter_feats);
             }
         }
         out
@@ -657,13 +658,36 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// 当前教诲窗口的物理矩阵（手写 `slot_value` 5×5，供物理校正与诊断导出）
+    pub(crate) fn advice_phys_matrix(&self) -> [[f64; 5]; 5] {
+        self.advice_phys_matrix_with(&self.build_advice_ctx())
+    }
+
+    fn advice_phys_matrix_with(&self, actx: &AdviceCtx) -> [[f64; 5]; 5] {
+        let mut phys = [[0.0f64; 5]; 5];
+        for (act, row) in phys.iter_mut().enumerate() {
+            let level = self.game.acts.level[act].clamp(1, 10) as usize;
+            for (source, cell) in row.iter_mut().enumerate() {
+                let effect = self.game.advice_effect_of(source, level);
+                *cell = self.slot_value(&effect, act, actx);
+            }
+        }
+        phys
+    }
+
+    /// 当前教诲窗口校正后槽位矩阵与物理矩阵（诊断导出用，与生产 `assignment_value` 同口径）
+    pub(crate) fn advice_slot_matrices(&self) -> ([[f64; 5]; 5], [[f64; 5]; 5]) {
+        let cache = self.advice_cache.get_or_init(|| self.build_advice_cache());
+        (cache.slot, self.advice_phys_matrix())
+    }
+
     /// 建立教诲分配查表（槽位价值 5×5 + 801 目标演目）
     fn build_advice_cache(&self) -> AdviceCache {
         let mut slot = [[0.0f64; 5]; 5];
         let actx = self.build_advice_ctx();
         if let Some(head) = self.advice_head {
             let camp_active = actx.camp_turns > 0.0;
-            let (global_in, acts_in) = self.build_advice_v2_inputs(&actx);
+            let (global_in, acts_in) = self.build_advice_v3_inputs(&actx);
             let global_feats = extract_global_features(&global_in);
             let global_bias = head.precompute_global_bias(&global_feats);
             for (act, row) in slot.iter_mut().enumerate() {
@@ -673,46 +697,17 @@ impl<'a> Model<'a> {
                 for (source, cell) in row.iter_mut().enumerate() {
                     let effect = self.game.advice_effect_of(source, level);
                     let eff_feats = extract_effect_features(&effect, camp_active);
-                    *cell = head.eval_slot_with_act_bias(&eff_feats, &act_bias);
+                    let inter_feats = extract_interaction_features(&eff_feats, &act_feats);
+                    *cell = head.eval_slot_with_act_bias(&eff_feats, &inter_feats, &act_bias);
                 }
             }
+            // 后处理物理校正 S'=min(S, phys+margin)：头边际估平不得让物理近零格
+            // （501 落智力位、201/301 落 0 卡、无担当演目）以好落位同价参与停车竞争。
+            // phys 即 slot_value 物理矩阵（501 溢出感知/201 本职卡已在其中）。
+            let phys = self.advice_phys_matrix_with(&actx);
+            apply_physical_correction(&mut slot, &phys);
         } else {
-            for (act, row) in slot.iter_mut().enumerate() {
-                let level = self.game.acts.level[act].clamp(1, 10) as usize;
-                for (source, cell) in row.iter_mut().enumerate() {
-                    let effect = self.game.advice_effect_of(source, level);
-                    *cell = self.slot_value(&effect, act, &actx);
-                }
-            }
-        }
-        // 物理封顶（蒸馏头与手写 slot_value 同口径）：无担当演目教诲永不触发，
-        // 纯得意率/纯灵感槽落 0 编组卡演目严格零收益——头矩阵估平不得给正分，
-        // 压到 ≤0 让优化器按机会成本停车，而非被虚高分吸走好教诲。
-        for (act, row) in slot.iter_mut().enumerate() {
-            let level = self.game.acts.level[act].clamp(1, 10) as usize;
-            for (source, cell) in row.iter_mut().enumerate() {
-                let effect = self.game.advice_effect_of(source, level);
-                let pure_card_effect = (effect.deyilv > 0 || effect.hint_rate > 0)
-                    && effect.relationship_gain == 0
-                    && effect.non_friend_training_effect == 0
-                    && !effect.support_assist
-                    && effect.keiko_vital_cost_drop == 0
-                    && effect.main_gain == 0
-                    && effect.status_limit == 0
-                    && effect.kensan_rate == 0
-                    && effect.cooperate_friendship == 0
-                    && effect.cooperate_split == 0
-                    && effect.fail_vital_threshold.is_none()
-                    && effect.keiko_training_effect == 0
-                    && effect.dual_sub_gain == 0
-                    && effect.keiko_main_bonus == 0
-                    && effect.camp_extra_person == 0
-                    && effect.keiko_friendship == 0
-                    && effect.keiko_hint_level == 0;
-                if actx.persons[act] <= 0.0 || (pure_card_effect && actx.cards[act] <= 0.0) {
-                    *cell = cell.min(0.0);
-                }
-            }
+            slot = self.advice_phys_matrix_with(&actx);
         }
         let target_801 = self.game.advice_fused().contains(&801).then(|| {
             (0..5)
