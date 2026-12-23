@@ -1622,15 +1622,10 @@ impl<'a> Model<'a> {
         // 只剩担当参加其他演目稽古的跨演目溢出（小系数），不得与 -25 位同价
         let keiko_vital = self.keiko_vital_cost(act);
         let vital_factor = 0.1 + 0.9 * (f64::from(-keiko_vital).max(0.0) / 25.0).clamp(0.0, 1.0);
-        keiko_value +=
-            f64::from(effect.keiko_vital_cost_drop) * 0.4 * keiko * staff * vital_factor;
+        keiko_value += f64::from(effect.keiko_vital_cost_drop) * 0.4 * keiko * staff * vital_factor;
         // 稽古羁绊 / 灵感饱和：已满羁绊卡无边际，灵感按卡数饱和而非线性
-        keiko_value += f64::from(effect.keiko_friendship)
-            * 0.6
-            * keiko
-            * cards
-            * friend
-            * unbonded_factor;
+        keiko_value +=
+            f64::from(effect.keiko_friendship) * 0.6 * keiko * cards * friend * unbonded_factor;
         keiko_value += f64::from(effect.keiko_hint_level)
             * 4.0
             * keiko
@@ -1659,8 +1654,8 @@ impl<'a> Model<'a> {
         // 研习（701）：真实机制为每回合按 rate% 掷骰一次（roll_kensan），
         // 掷中后须点含该演目担当的训练才兑现 → 兑现概率随担当在场与该演目
         // 训练份额；旧版 1-0.82^persons 为自创概率。事件值约 SP+20/羁绊+5 档。
-        let kensan_redeem = (persons / (persons + 1.0))
-            * ((actx.share[act] * 5.0).clamp(0.0, 1.5) / 1.5);
+        let kensan_redeem =
+            (persons / (persons + 1.0)) * ((actx.share[act] * 5.0).clamp(0.0, 1.5) / 1.5);
         value += f64::from(effect.kensan_rate) / 100.0
             * kensan_redeem
             * actx.horizon
@@ -1694,35 +1689,19 @@ impl<'a> Model<'a> {
         // 当前体力（体力高本就不失败）折算，旧版只看担当人数平给。
         if let Some(threshold) = effect.fail_vital_threshold {
             let cover = (1.0 - f64::from(threshold) / 50.0).clamp(0.1, 1.0);
-            let train_index = self
-                .game
-                .data
-                .acts
-                .get(act)
-                .map_or(act, |row| row.train);
+            let train_index = self.game.data.acts.get(act).map_or(act, |row| row.train);
             let fail_propensity = if train_index == 4 { 0.05 } else { 1.0 };
-            let vital_factor =
-                (1.0 - f64::from(self.game.uma().vital) / 120.0).clamp(0.2, 1.0);
+            let vital_factor = (1.0 - f64::from(self.game.uma().vital) / 120.0).clamp(0.2, 1.0);
             let share_factor = (actx.share[act] * 5.0).clamp(0.0, 1.5) / 1.5;
-            value += cover
-                * staff
-                * actx.horizon
-                * 0.5
-                * fail_propensity
-                * vital_factor
-                * share_factor;
+            value +=
+                cover * staff * actx.horizon * 0.5 * fail_propensity * vital_factor * share_factor;
         }
         value
     }
 
     /// 该演目稽古的体力变化（负 = 消耗；智力位为正。时期档与结算同口径：T23 起 classic）
     fn keiko_vital_cost(&self, act: usize) -> i32 {
-        let train = self
-            .game
-            .data
-            .acts
-            .get(act)
-            .map_or(act, |row| row.train);
+        let train = self.game.data.acts.get(act).map_or(act, |row| row.train);
         let rows = if self.game.turn() >= 23 {
             &self.game.data.training.keiko.classic
         } else {

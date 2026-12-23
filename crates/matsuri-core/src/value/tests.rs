@@ -199,7 +199,10 @@ fn slot_value_physical_guards() {
         let vital_effect = game.advice_effect_of(4, 5);
         let speed = model.slot_value(&vital_effect, 0, &actx);
         let wit = model.slot_value(&vital_effect, 4, &actx);
-        assert!(wit < speed * 0.5, "501 智力位应远低于速度位: {wit} vs {speed}");
+        assert!(
+            wit < speed * 0.5,
+            "501 智力位应远低于速度位: {wit} vs {speed}"
+        );
         let fail_effect = crate::advice_effect::AdviceSlotEffect {
             fail_vital_threshold: Some(20),
             ..Default::default()

@@ -407,9 +407,7 @@ impl MatsuriGame {
     ///   结算侧据此跳过羁绊而非兜底错记吾妻。
     pub(crate) fn bind_event_person(&self, event: &mut EventData) {
         let target = match event.id {
-            KENSAN_EVENT_ID | YAYOI_CLICK_EVENT_ID => {
-                self.person_index_of_type(PersonType::Yayoi)
-            }
+            KENSAN_EVENT_ID | YAYOI_CLICK_EVENT_ID => self.person_index_of_type(PersonType::Yayoi),
             REPORTER_CLICK_EVENT_ID => self.person_index_of_type(PersonType::Reporter),
             id if FRIEND_EVENT_IDS.contains(&id) => self.friend_person_index(),
             EXTRA_TRAIN_EVENT_ID => self
@@ -450,9 +448,7 @@ impl MatsuriGame {
     /// 其余事件保持引擎兜底。
     pub(crate) fn event_friendship_target(&self, event: &EventData) -> Option<usize> {
         match event.id {
-            KENSAN_EVENT_ID | YAYOI_CLICK_EVENT_ID => {
-                self.person_index_of_type(PersonType::Yayoi)
-            }
+            KENSAN_EVENT_ID | YAYOI_CLICK_EVENT_ID => self.person_index_of_type(PersonType::Yayoi),
             REPORTER_CLICK_EVENT_ID => self.person_index_of_type(PersonType::Reporter),
             id if FRIEND_EVENT_IDS.contains(&id) => self.friend_person_index(),
             EXTRA_TRAIN_EVENT_ID => self

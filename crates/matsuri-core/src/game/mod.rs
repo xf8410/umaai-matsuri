@@ -728,7 +728,8 @@ impl MatsuriGame {
     /// 教诲窗口 / T66 hint 的结果时调用）：rollout 再进 `End` 只推进回合，不重复入账。
     pub fn mark_end_settled(&mut self) {
         self.turn_end_settled_turn = Some(self.turn);
-        self.advice_window_settled = Some((self.turn, self.plan.advice_window.unwrap_or(usize::MAX)));
+        self.advice_window_settled =
+            Some((self.turn, self.plan.advice_window.unwrap_or(usize::MAX)));
         if self.turn == 66 {
             self.evolution_hint_applied = true;
         }
