@@ -164,7 +164,7 @@ fn normal_outing_cache() -> &'static NormalOutingCache {
 }
 
 /// 教诲分配估算专用上下文（仅在教诲窗口首次调用 `build_advice_cache` 时惰性构造）
-struct AdviceCtx {
+pub(crate) struct AdviceCtx {
     horizon: f64,
     train_turns: f64,
     keiko_turns: f64,
