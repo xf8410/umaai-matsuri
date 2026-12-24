@@ -230,15 +230,16 @@ def parseUma(cfg: Config, uma_list, trans):
         freeRaces = []
         raceNote = None
         last_race = -1
+        special_turns = set()  # determine_race!=0 的特殊赛回合（0 基），靠特判手工登记
+        master_turns = set()   # master 全部固定赛回合（0 基），校验特判回合是否错位
         for race in uma.route_races:
             if race.condition_type == 1:
                 # 固定比赛
-                if race.turn not in races:
-                    if race.determine_race != 0:
-                        if chara_id not in cfg.special_races:
-                            print(f"************ 回合 {race.turn} 有特殊生涯比赛，需要手动添加")
-                    else:
-                        races.append(race.turn - 1)
+                master_turns.add(race.turn - 1)
+                if race.determine_race != 0:
+                    special_turns.add(race.turn - 1)
+                elif race.turn - 1 not in races:
+                    races.append(race.turn - 1)
             elif race.condition_type == 2:
                 # 自选比赛
                 grade = cfg.race_condition_ids[race.condition_id]
@@ -249,6 +250,8 @@ def parseUma(cfg: Config, uma_list, trans):
                     "startTurn": last_race,
                     "endTurn": race.turn-1,
                     "count": count,
+                    "rank": rank,  # 名次要求（condition_value_1），此前丢弃
+                    "source": "count",
                 }
                 grade = cfg.race_condition_grades[race.condition_id]
                 if grade is not None:
@@ -260,7 +263,9 @@ def parseUma(cfg: Config, uma_list, trans):
                 freeRaces.append({
                     "startTurn": last_race,
                     "endTurn": race.turn-1,
-                    "count": 1
+                    "count": 1,
+                    "source": "fans",  # 粉丝义务折算，非次数义务
+                    "fans": race.condition_value_1,
                 })
             last_race = race.turn
 
@@ -281,6 +286,21 @@ def parseUma(cfg: Config, uma_list, trans):
         races.sort()
         freeRaces.sort(key=lambda x: x["startTurn"])
 
+        # 特殊赛覆盖校验：已在特判表也不能静默（阿尔丹 T67 漏登记、希望之城
+        # T69 错位都是这样漏掉的）。有意不比/二选一放弃的回合也会警告，
+        # 需人工确认 note 已说明。
+        entry = cfg.special_races.get(chara_id, {})
+        removed = set(entry.get("removeRaces", []))
+        for turn in sorted(special_turns):
+            covered = turn in races or turn in removed or any(
+                fr["startTurn"] <= turn <= fr["endTurn"] for fr in freeRaces
+            )
+            if not covered:
+                print(f"************ {uma.id} 回合 {turn}（0 基）有特殊生涯比赛未被特判覆盖，需要手动确认")
+        for turn in entry.get("races", []):
+            if turn not in master_turns:
+                print(f"************ {uma.id} 特判回合 {turn}（0 基）不在 master 固定赛回合集内，疑似 1 基/0 基错位")
+
         # 返回
         result[uma.id] = dict(
             bonusData=[],
@@ -295,7 +315,32 @@ def parseUma(cfg: Config, uma_list, trans):
             properDistance=properDistance,
             races=races,
             raceNote=raceNote,
-            star=5
+            star=5,
+            restrictTurns=uma.restrict_turns or None,
+            specialRaces=[
+                {
+                    "turn": race.turn - 1,
+                    "programId": race.condition_id,
+                    "programGroup": uma.program_groups.get(race.condition_id, (None, None))[0],
+                    "raceInstanceId": uma.program_groups.get(race.condition_id, (None, None))[1],
+                    "determineRace": race.determine_race,
+                    "determineRaceFlag": race.determine_race_flag,
+                }
+                for race in uma.route_races
+                if race.determine_race != 0
+            ] or None,
+            # 微光飞驹誓约 4 选 1（事件型，master route_race 无行）
+            oath={
+                "charaId": 1054,
+                "triggerFans": 5000,
+                "triggerEndTurn": 24,
+                "options": [
+                    {"route": "short", "targetWins": 4},
+                    {"route": "short", "targetWins": 7},
+                    {"route": "mile", "targetWins": 4},
+                    {"route": "mile", "targetWins": 7},
+                ],
+            } if int(uma.id) == 105401 else None,
         )
     return result
 

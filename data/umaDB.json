@@ -145,7 +145,9 @@
       {
         "startTurn": 12,
         "endTurn": 26,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 100201,
@@ -193,7 +195,9 @@
       {
         "startTurn": 12,
         "endTurn": 26,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 100202,
@@ -526,7 +530,41 @@
       71
     ],
     "raceNote": "选择英里路线",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100501,
+        "programGroup": 0,
+        "programId": 164,
+        "raceInstanceId": 100701,
+        "turn": 32
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100502,
+        "programGroup": 2200,
+        "programId": 166,
+        "raceInstanceId": 101001,
+        "turn": 33
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100503,
+        "programGroup": 200,
+        "programId": 168,
+        "raceInstanceId": 101501,
+        "turn": 43
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100504,
+        "programGroup": 2500,
+        "programId": 78,
+        "raceInstanceId": 101801,
+        "turn": 45
+      }
+    ]
   },
   "100502": {
     "bonusData": [],
@@ -572,7 +610,41 @@
       71
     ],
     "raceNote": "选择英里路线",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100501,
+        "programGroup": 0,
+        "programId": 164,
+        "raceInstanceId": 100701,
+        "turn": 32
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100502,
+        "programGroup": 2200,
+        "programId": 166,
+        "raceInstanceId": 101001,
+        "turn": 33
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100503,
+        "programGroup": 200,
+        "programId": 168,
+        "raceInstanceId": 101501,
+        "turn": 43
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100504,
+        "programGroup": 2500,
+        "programId": 78,
+        "raceInstanceId": 101801,
+        "turn": 45
+      }
+    ]
   },
   "100503": {
     "bonusData": [],
@@ -618,7 +690,41 @@
       71
     ],
     "raceNote": "选择英里路线",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100501,
+        "programGroup": 0,
+        "programId": 164,
+        "raceInstanceId": 100701,
+        "turn": 32
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100502,
+        "programGroup": 2200,
+        "programId": 166,
+        "raceInstanceId": 101001,
+        "turn": 33
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100503,
+        "programGroup": 200,
+        "programId": 168,
+        "raceInstanceId": 101501,
+        "turn": 43
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 100504,
+        "programGroup": 2500,
+        "programId": 78,
+        "raceInstanceId": 101801,
+        "turn": 45
+      }
+    ]
   },
   "100601": {
     "bonusData": [],
@@ -640,13 +746,17 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 48,
         "endTurn": 59,
         "count": 2,
-        "grade": 1
+        "grade": 1,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 100601,
@@ -693,13 +803,17 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 48,
         "endTurn": 59,
         "count": 2,
-        "grade": 1
+        "grade": 1,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 100602,
@@ -746,13 +860,17 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 48,
         "endTurn": 59,
         "count": 2,
-        "grade": 1
+        "grade": 1,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 100603,
@@ -1044,7 +1162,25 @@
       71
     ],
     "raceNote": "事件不影响比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 0,
+        "programId": 165,
+        "raceInstanceId": 100901,
+        "turn": 33
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 100901,
+        "programGroup": 2200,
+        "programId": 166,
+        "raceInstanceId": 101001,
+        "turn": 33
+      }
+    ]
   },
   "100902": {
     "bonusData": [],
@@ -1089,7 +1225,25 @@
       71
     ],
     "raceNote": "事件不影响比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 0,
+        "programId": 165,
+        "raceInstanceId": 100901,
+        "turn": 33
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 100901,
+        "programGroup": 2200,
+        "programId": 166,
+        "raceInstanceId": 101001,
+        "turn": 33
+      }
+    ]
   },
   "100903": {
     "bonusData": [],
@@ -1134,7 +1288,25 @@
       71
     ],
     "raceNote": "事件不影响比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 0,
+        "programId": 165,
+        "raceInstanceId": 100901,
+        "turn": 33
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 100901,
+        "programGroup": 2200,
+        "programId": 166,
+        "raceInstanceId": 101001,
+        "turn": 33
+      }
+    ]
   },
   "101001": {
     "bonusData": [],
@@ -1504,7 +1676,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 101301,
@@ -1551,7 +1725,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 101302,
@@ -1598,7 +1774,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 101303,
@@ -1731,7 +1909,9 @@
       {
         "startTurn": 12,
         "endTurn": 27,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 101501,
@@ -1780,7 +1960,9 @@
       {
         "startTurn": 12,
         "endTurn": 27,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 101502,
@@ -1854,7 +2036,73 @@
       71
     ],
     "raceNote": "事件不影响比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101601,
+        "programGroup": 402,
+        "programId": 1079,
+        "raceInstanceId": 100601,
+        "turn": 55
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101602,
+        "programGroup": 403,
+        "programId": 1083,
+        "raceInstanceId": 100601,
+        "turn": 55
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101603,
+        "programGroup": 501,
+        "programId": 1080,
+        "raceInstanceId": 101601,
+        "turn": 67
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101604,
+        "programGroup": 502,
+        "programId": 1084,
+        "raceInstanceId": 101601,
+        "turn": 67
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101605,
+        "programGroup": 601,
+        "programId": 1081,
+        "raceInstanceId": 101901,
+        "turn": 69
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101606,
+        "programGroup": 602,
+        "programId": 1085,
+        "raceInstanceId": 101901,
+        "turn": 69
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101607,
+        "programGroup": 701,
+        "programId": 1082,
+        "raceInstanceId": 102301,
+        "turn": 71
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101608,
+        "programGroup": 702,
+        "programId": 1086,
+        "raceInstanceId": 102301,
+        "turn": 71
+      }
+    ]
   },
   "101602": {
     "bonusData": [],
@@ -1901,7 +2149,73 @@
       71
     ],
     "raceNote": "事件不影响比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101601,
+        "programGroup": 402,
+        "programId": 1079,
+        "raceInstanceId": 100601,
+        "turn": 55
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101602,
+        "programGroup": 403,
+        "programId": 1083,
+        "raceInstanceId": 100601,
+        "turn": 55
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101603,
+        "programGroup": 501,
+        "programId": 1080,
+        "raceInstanceId": 101601,
+        "turn": 67
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101604,
+        "programGroup": 502,
+        "programId": 1084,
+        "raceInstanceId": 101601,
+        "turn": 67
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101605,
+        "programGroup": 601,
+        "programId": 1081,
+        "raceInstanceId": 101901,
+        "turn": 69
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101606,
+        "programGroup": 602,
+        "programId": 1085,
+        "raceInstanceId": 101901,
+        "turn": 69
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101607,
+        "programGroup": 701,
+        "programId": 1082,
+        "raceInstanceId": 102301,
+        "turn": 71
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 101608,
+        "programGroup": 702,
+        "programId": 1086,
+        "raceInstanceId": 102301,
+        "turn": 71
+      }
+    ]
   },
   "101701": {
     "bonusData": [],
@@ -2188,7 +2502,9 @@
         "startTurn": 46,
         "endTurn": 59,
         "count": 3,
-        "grade": 1
+        "grade": 1,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 101901,
@@ -2236,7 +2552,9 @@
         "startTurn": 46,
         "endTurn": 59,
         "count": 3,
-        "grade": 1
+        "grade": 1,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 101902,
@@ -2283,7 +2601,9 @@
       {
         "startTurn": 12,
         "endTurn": 24,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 102001,
@@ -2333,7 +2653,9 @@
       {
         "startTurn": 12,
         "endTurn": 24,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 102002,
@@ -2383,7 +2705,9 @@
       {
         "startTurn": 12,
         "endTurn": 24,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 102003,
@@ -2433,13 +2757,17 @@
       {
         "startTurn": 12,
         "endTurn": 28,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       },
       {
         "startTurn": 29,
         "endTurn": 48,
         "count": 4,
-        "grade": 3
+        "grade": 3,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 102101,
@@ -2486,13 +2814,17 @@
       {
         "startTurn": 12,
         "endTurn": 28,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       },
       {
         "startTurn": 29,
         "endTurn": 48,
         "count": 4,
-        "grade": 3
+        "grade": 3,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 102102,
@@ -2539,7 +2871,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 67,
@@ -2572,7 +2906,41 @@
       63
     ],
     "raceNote": "第三年最终比赛，AI按自选赛程处理，需要自行决定比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102201,
+        "programGroup": 500,
+        "programId": 76,
+        "raceInstanceId": 101601,
+        "turn": 67
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102202,
+        "programGroup": 2600,
+        "programId": 77,
+        "raceInstanceId": 101701,
+        "turn": 68
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102203,
+        "programGroup": 2500,
+        "programId": 78,
+        "raceInstanceId": 101801,
+        "turn": 69
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102204,
+        "programGroup": 700,
+        "programId": 81,
+        "raceInstanceId": 102301,
+        "turn": 71
+      }
+    ]
   },
   "102202": {
     "bonusData": [],
@@ -2594,7 +2962,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 67,
@@ -2627,7 +2997,41 @@
       63
     ],
     "raceNote": "第三年最终比赛，AI按自选赛程处理，需要自行决定比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102201,
+        "programGroup": 500,
+        "programId": 76,
+        "raceInstanceId": 101601,
+        "turn": 67
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102202,
+        "programGroup": 2600,
+        "programId": 77,
+        "raceInstanceId": 101701,
+        "turn": 68
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102203,
+        "programGroup": 2500,
+        "programId": 78,
+        "raceInstanceId": 101801,
+        "turn": 69
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102204,
+        "programGroup": 700,
+        "programId": 81,
+        "raceInstanceId": 102301,
+        "turn": 71
+      }
+    ]
   },
   "102203": {
     "bonusData": [],
@@ -2649,7 +3053,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 67,
@@ -2682,7 +3088,41 @@
       63
     ],
     "raceNote": "第三年最终比赛，AI按自选赛程处理，需要自行决定比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102201,
+        "programGroup": 500,
+        "programId": 76,
+        "raceInstanceId": 101601,
+        "turn": 67
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102202,
+        "programGroup": 2600,
+        "programId": 77,
+        "raceInstanceId": 101701,
+        "turn": 68
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102203,
+        "programGroup": 2500,
+        "programId": 78,
+        "raceInstanceId": 101801,
+        "turn": 69
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 102204,
+        "programGroup": 700,
+        "programId": 81,
+        "raceInstanceId": 102301,
+        "turn": 71
+      }
+    ]
   },
   "102301": {
     "bonusData": [],
@@ -2836,7 +3276,9 @@
       {
         "startTurn": 12,
         "endTurn": 36,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 10000
       }
     ],
     "gameId": 102401,
@@ -2885,7 +3327,9 @@
       {
         "startTurn": 12,
         "endTurn": 36,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 10000
       }
     ],
     "gameId": 102402,
@@ -2934,7 +3378,9 @@
       {
         "startTurn": 12,
         "endTurn": 36,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 10000
       }
     ],
     "gameId": 102403,
@@ -2983,7 +3429,9 @@
       {
         "startTurn": 12,
         "endTurn": 25,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 4000
       }
     ],
     "gameId": 102501,
@@ -3033,7 +3481,9 @@
       {
         "startTurn": 12,
         "endTurn": 25,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 4000
       }
     ],
     "gameId": 102502,
@@ -3083,7 +3533,9 @@
       {
         "startTurn": 12,
         "endTurn": 25,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 4000
       }
     ],
     "gameId": 102503,
@@ -3309,12 +3761,16 @@
       {
         "startTurn": 12,
         "endTurn": 22,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 23,
         "endTurn": 36,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 10000
       }
     ],
     "gameId": 102801,
@@ -3363,12 +3819,16 @@
       {
         "startTurn": 12,
         "endTurn": 22,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 23,
         "endTurn": 36,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 10000
       }
     ],
     "gameId": 102802,
@@ -3709,7 +4169,25 @@
       67
     ],
     "raceNote": "第三年最终比赛，AI按自选赛程处理，需要自行决定比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 600,
+        "programId": 79,
+        "raceInstanceId": 101901,
+        "turn": 69
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 103101,
+        "programGroup": 700,
+        "programId": 81,
+        "raceInstanceId": 102301,
+        "turn": 71
+      }
+    ]
   },
   "103102": {
     "bonusData": [],
@@ -3759,7 +4237,25 @@
       67
     ],
     "raceNote": "第三年最终比赛，AI按自选赛程处理，需要自行决定比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 600,
+        "programId": 79,
+        "raceInstanceId": 101901,
+        "turn": 69
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 103101,
+        "programGroup": 700,
+        "programId": 81,
+        "raceInstanceId": 102301,
+        "turn": 71
+      }
+    ]
   },
   "103103": {
     "bonusData": [],
@@ -3809,7 +4305,25 @@
       67
     ],
     "raceNote": "第三年最终比赛，AI按自选赛程处理，需要自行决定比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 600,
+        "programId": 79,
+        "raceInstanceId": 101901,
+        "turn": 69
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 103101,
+        "programGroup": 700,
+        "programId": 81,
+        "raceInstanceId": 102301,
+        "turn": 71
+      }
+    ]
   },
   "103201": {
     "bonusData": [],
@@ -3854,7 +4368,25 @@
       71
     ],
     "raceNote": "正常出战德比（不触发掉心情改比赛事件）",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 103201,
+        "programGroup": 0,
+        "programId": 164,
+        "raceInstanceId": 100701,
+        "turn": 32
+      },
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 2200,
+        "programId": 166,
+        "raceInstanceId": 101001,
+        "turn": 33
+      }
+    ]
   },
   "103202": {
     "bonusData": [],
@@ -3899,7 +4431,25 @@
       71
     ],
     "raceNote": "正常出战德比（不触发掉心情改比赛事件）",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 103201,
+        "programGroup": 0,
+        "programId": 164,
+        "raceInstanceId": 100701,
+        "turn": 32
+      },
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 2200,
+        "programId": 166,
+        "raceInstanceId": 101001,
+        "turn": 33
+      }
+    ]
   },
   "103203": {
     "bonusData": [],
@@ -3944,7 +4494,25 @@
       71
     ],
     "raceNote": "正常出战德比（不触发掉心情改比赛事件）",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 103201,
+        "programGroup": 0,
+        "programId": 164,
+        "raceInstanceId": 100701,
+        "turn": 32
+      },
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 2200,
+        "programId": 166,
+        "raceInstanceId": 101001,
+        "turn": 33
+      }
+    ]
   },
   "103301": {
     "bonusData": [],
@@ -4052,7 +4620,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 103401,
@@ -4101,7 +4671,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 103402,
@@ -4507,7 +5079,9 @@
       {
         "startTurn": 12,
         "endTurn": 22,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 103801,
@@ -4556,7 +5130,9 @@
       {
         "startTurn": 12,
         "endTurn": 22,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 103802,
@@ -4605,7 +5181,9 @@
       {
         "startTurn": 12,
         "endTurn": 30,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 7000
       }
     ],
     "gameId": 103901,
@@ -4654,7 +5232,9 @@
       {
         "startTurn": 12,
         "endTurn": 30,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 7000
       }
     ],
     "gameId": 103902,
@@ -5068,7 +5648,9 @@
       {
         "startTurn": 12,
         "endTurn": 24,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 104301,
@@ -5116,7 +5698,9 @@
       {
         "startTurn": 12,
         "endTurn": 24,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 104302,
@@ -5187,7 +5771,10 @@
       67,
       68
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      35
+    ]
   },
   "104402": {
     "bonusData": [],
@@ -5232,7 +5819,10 @@
       67,
       68
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      35
+    ]
   },
   "104501": {
     "bonusData": [],
@@ -5384,7 +5974,9 @@
         "startTurn": 12,
         "endTurn": 24,
         "count": 2,
-        "grade": 4
+        "grade": 4,
+        "rank": 1,
+        "source": "count"
       }
     ],
     "gameId": 104601,
@@ -5436,7 +6028,9 @@
         "startTurn": 12,
         "endTurn": 24,
         "count": 2,
-        "grade": 4
+        "grade": 4,
+        "rank": 1,
+        "source": "count"
       }
     ],
     "gameId": 104602,
@@ -5488,7 +6082,9 @@
         "startTurn": 12,
         "endTurn": 24,
         "count": 2,
-        "grade": 4
+        "grade": 4,
+        "rank": 1,
+        "source": "count"
       }
     ],
     "gameId": 104603,
@@ -5539,7 +6135,9 @@
       {
         "startTurn": 12,
         "endTurn": 26,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 104701,
@@ -5590,7 +6188,9 @@
       {
         "startTurn": 12,
         "endTurn": 26,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 104702,
@@ -6079,17 +6679,23 @@
       {
         "startTurn": 12,
         "endTurn": 36,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       },
       {
         "startTurn": 37,
         "endTurn": 44,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 9000
       },
       {
         "startTurn": 45,
         "endTurn": 47,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 12000
       }
     ],
     "gameId": 105201,
@@ -6136,17 +6742,23 @@
       {
         "startTurn": 12,
         "endTurn": 36,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       },
       {
         "startTurn": 37,
         "endTurn": 44,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 9000
       },
       {
         "startTurn": 45,
         "endTurn": 47,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 12000
       }
     ],
     "gameId": 105202,
@@ -6193,12 +6805,16 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 24,
         "endTurn": 28,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 6000
       }
     ],
     "gameId": 105301,
@@ -6246,12 +6862,16 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 24,
         "endTurn": 28,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 6000
       }
     ],
     "gameId": 105302,
@@ -6299,7 +6919,9 @@
       {
         "startTurn": 12,
         "endTurn": 24,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 105401,
@@ -6328,7 +6950,30 @@
       65,
       69
     ],
-    "star": 5
+    "star": 5,
+    "oath": {
+      "charaId": 1054,
+      "options": [
+        {
+          "route": "short",
+          "targetWins": 4
+        },
+        {
+          "route": "short",
+          "targetWins": 7
+        },
+        {
+          "route": "mile",
+          "targetWins": 4
+        },
+        {
+          "route": "mile",
+          "targetWins": 7
+        }
+      ],
+      "triggerEndTurn": 24,
+      "triggerFans": 5000
+    }
   },
   "105501": {
     "bonusData": [],
@@ -6350,7 +6995,9 @@
       {
         "startTurn": 12,
         "endTurn": 26,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 105501,
@@ -6399,7 +7046,9 @@
       {
         "startTurn": 12,
         "endTurn": 26,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 105502,
@@ -6475,7 +7124,57 @@
       71
     ],
     "raceNote": "抽签比赛，设置为第二年3月下，第三年夏季自选比赛",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105601,
+        "programGroup": 0,
+        "programId": 169,
+        "raceInstanceId": 200601,
+        "turn": 28
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105602,
+        "programGroup": 300,
+        "programId": 171,
+        "raceInstanceId": 201001,
+        "turn": 29
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105603,
+        "programGroup": 0,
+        "programId": 188,
+        "raceInstanceId": 302301,
+        "turn": 29
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105604,
+        "programGroup": 0,
+        "programId": 100,
+        "raceInstanceId": 303901,
+        "turn": 60
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105605,
+        "programGroup": 0,
+        "programId": 104,
+        "raceInstanceId": 304401,
+        "turn": 62
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105606,
+        "programGroup": 0,
+        "programId": 82,
+        "raceInstanceId": 202001,
+        "turn": 63
+      }
+    ]
   },
   "105602": {
     "bonusData": [],
@@ -6524,7 +7223,57 @@
       71
     ],
     "raceNote": "抽签比赛，设置为第二年3月下，第三年夏季自选比赛",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105601,
+        "programGroup": 0,
+        "programId": 169,
+        "raceInstanceId": 200601,
+        "turn": 28
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105602,
+        "programGroup": 300,
+        "programId": 171,
+        "raceInstanceId": 201001,
+        "turn": 29
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105603,
+        "programGroup": 0,
+        "programId": 188,
+        "raceInstanceId": 302301,
+        "turn": 29
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105604,
+        "programGroup": 0,
+        "programId": 100,
+        "raceInstanceId": 303901,
+        "turn": 60
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105605,
+        "programGroup": 0,
+        "programId": 104,
+        "raceInstanceId": 304401,
+        "turn": 62
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 105606,
+        "programGroup": 0,
+        "programId": 82,
+        "raceInstanceId": 202001,
+        "turn": 63
+      }
+    ]
   },
   "105701": {
     "bonusData": [],
@@ -6634,12 +7383,16 @@
       {
         "startTurn": 12,
         "endTurn": 30,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 6000
       },
       {
         "startTurn": 31,
         "endTurn": 43,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 15000
       }
     ],
     "gameId": 105801,
@@ -6687,12 +7440,16 @@
       {
         "startTurn": 12,
         "endTurn": 30,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 6000
       },
       {
         "startTurn": 31,
         "endTurn": 43,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 15000
       }
     ],
     "gameId": 105802,
@@ -7095,7 +7852,9 @@
         "startTurn": 12,
         "endTurn": 23,
         "count": 1,
-        "grade": 1
+        "grade": 1,
+        "rank": 5,
+        "source": "count"
       }
     ],
     "gameId": 106201,
@@ -7123,7 +7882,20 @@
       71
     ],
     "raceNote": "AI按不比第三年日本杯计算",
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      69
+    ],
+    "specialRaces": [
+      {
+        "determineRace": 4,
+        "determineRaceFlag": 106201,
+        "programGroup": 600,
+        "programId": 79,
+        "raceInstanceId": 101901,
+        "turn": 69
+      }
+    ]
   },
   "106202": {
     "bonusData": [],
@@ -7146,7 +7918,9 @@
         "startTurn": 12,
         "endTurn": 23,
         "count": 1,
-        "grade": 1
+        "grade": 1,
+        "rank": 5,
+        "source": "count"
       }
     ],
     "gameId": 106202,
@@ -7174,7 +7948,20 @@
       71
     ],
     "raceNote": "AI按不比第三年日本杯计算",
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      69
+    ],
+    "specialRaces": [
+      {
+        "determineRace": 4,
+        "determineRaceFlag": 106201,
+        "programGroup": 600,
+        "programId": 79,
+        "raceInstanceId": 101901,
+        "turn": 69
+      }
+    ]
   },
   "106301": {
     "bonusData": [],
@@ -7294,7 +8081,9 @@
       {
         "startTurn": 12,
         "endTurn": 34,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 9000
       }
     ],
     "gameId": 106401,
@@ -7342,7 +8131,9 @@
       {
         "startTurn": 12,
         "endTurn": 34,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 9000
       }
     ],
     "gameId": 106402,
@@ -7412,7 +8203,10 @@
       69,
       71
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      65
+    ]
   },
   "106502": {
     "bonusData": [],
@@ -7456,7 +8250,10 @@
       69,
       71
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      65
+    ]
   },
   "106601": {
     "bonusData": [],
@@ -7478,13 +8275,17 @@
       {
         "startTurn": 12,
         "endTurn": 28,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       },
       {
         "startTurn": 42,
         "endTurn": 56,
         "count": 3,
-        "grade": 3
+        "grade": 3,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 106601,
@@ -7687,7 +8488,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 106801,
@@ -7738,7 +8541,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 106802,
@@ -7789,7 +8594,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 106803,
@@ -7862,7 +8669,25 @@
       69
     ],
     "raceNote": "第三年打安田纪念",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 106901,
+        "programGroup": 0,
+        "programId": 73,
+        "raceInstanceId": 101101,
+        "turn": 58
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 106902,
+        "programGroup": 100,
+        "programId": 74,
+        "raceInstanceId": 101201,
+        "turn": 59
+      }
+    ]
   },
   "106902": {
     "bonusData": [],
@@ -7906,7 +8731,25 @@
       69
     ],
     "raceNote": "第三年打安田纪念",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 106901,
+        "programGroup": 0,
+        "programId": 73,
+        "raceInstanceId": 101101,
+        "turn": 58
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 106902,
+        "programGroup": 100,
+        "programId": 74,
+        "raceInstanceId": 101201,
+        "turn": 59
+      }
+    ]
   },
   "107001": {
     "bonusData": [],
@@ -8018,7 +8861,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 6000
       }
     ],
     "gameId": 107101,
@@ -8042,10 +8887,45 @@
       43,
       53,
       59,
-      66
+      66,
+      67
     ],
     "raceNote": "事件不影响比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 107101,
+        "programGroup": 200,
+        "programId": 168,
+        "raceInstanceId": 101501,
+        "turn": 43
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 107102,
+        "programGroup": 504,
+        "programId": 1097,
+        "raceInstanceId": 101601,
+        "turn": 43
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 107101,
+        "programGroup": 505,
+        "programId": 1098,
+        "raceInstanceId": 101601,
+        "turn": 67
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 107102,
+        "programGroup": 506,
+        "programId": 1099,
+        "raceInstanceId": 101601,
+        "turn": 67
+      }
+    ]
   },
   "107102": {
     "bonusData": [],
@@ -8067,7 +8947,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 6000
       }
     ],
     "gameId": 107102,
@@ -8091,10 +8973,45 @@
       43,
       53,
       59,
-      66
+      66,
+      67
     ],
     "raceNote": "事件不影响比赛回合",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 107101,
+        "programGroup": 200,
+        "programId": 168,
+        "raceInstanceId": 101501,
+        "turn": 43
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 107102,
+        "programGroup": 504,
+        "programId": 1097,
+        "raceInstanceId": 101601,
+        "turn": 43
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 107101,
+        "programGroup": 505,
+        "programId": 1098,
+        "raceInstanceId": 101601,
+        "turn": 67
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 107102,
+        "programGroup": 506,
+        "programId": 1099,
+        "raceInstanceId": 101601,
+        "turn": 67
+      }
+    ]
   },
   "107201": {
     "bonusData": [],
@@ -8204,7 +9121,9 @@
       {
         "startTurn": 12,
         "endTurn": 32,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 107301,
@@ -8409,7 +9328,29 @@
       69
     ],
     "raceNote": "事件不影响比赛回合; 54-55回合不可比赛",
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      54,
+      55
+    ],
+    "specialRaces": [
+      {
+        "determineRace": 6,
+        "determineRaceFlag": 107502,
+        "programGroup": null,
+        "programId": 0,
+        "raceInstanceId": null,
+        "turn": 56
+      },
+      {
+        "determineRace": 8,
+        "determineRaceFlag": 107501,
+        "programGroup": 0,
+        "programId": 5,
+        "raceInstanceId": 100801,
+        "turn": 56
+      }
+    ]
   },
   "107601": {
     "bonusData": [],
@@ -8431,19 +9372,25 @@
       {
         "startTurn": 12,
         "endTurn": 24,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 25,
         "endTurn": 31,
         "count": 1,
-        "grade": 3
+        "grade": 3,
+        "rank": 3,
+        "source": "count"
       },
       {
         "startTurn": 32,
         "endTurn": 45,
         "count": 1,
-        "grade": 3
+        "grade": 3,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 107601,
@@ -8490,19 +9437,25 @@
       {
         "startTurn": 12,
         "endTurn": 24,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 25,
         "endTurn": 31,
         "count": 1,
-        "grade": 3
+        "grade": 3,
+        "rank": 3,
+        "source": "count"
       },
       {
         "startTurn": 32,
         "endTurn": 45,
         "count": 1,
-        "grade": 3
+        "grade": 3,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 107602,
@@ -8549,7 +9502,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 107701,
@@ -8600,7 +9555,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 107702,
@@ -8651,7 +9608,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 107703,
@@ -8723,7 +9682,10 @@
       65,
       67
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      43
+    ]
   },
   "107802": {
     "bonusData": [],
@@ -8766,7 +9728,10 @@
       65,
       67
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      43
+    ]
   },
   "107901": {
     "bonusData": [],
@@ -8812,7 +9777,20 @@
       68
     ],
     "raceNote": "回合 53 的比赛取消",
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      53
+    ],
+    "specialRaces": [
+      {
+        "determineRace": 4,
+        "determineRaceFlag": 107901,
+        "programGroup": 0,
+        "programId": 1123,
+        "raceInstanceId": 204001,
+        "turn": 53
+      }
+    ]
   },
   "108001": {
     "bonusData": [],
@@ -8834,7 +9812,9 @@
       {
         "startTurn": 12,
         "endTurn": 31,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 108001,
@@ -8884,7 +9864,9 @@
       {
         "startTurn": 12,
         "endTurn": 31,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 108002,
@@ -8934,12 +9916,16 @@
       {
         "startTurn": 12,
         "endTurn": 25,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       },
       {
         "startTurn": 26,
         "endTurn": 37,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 10000
       }
     ],
     "gameId": 108101,
@@ -8964,10 +9950,28 @@
       56,
       59,
       66,
-      69
+      68
     ],
     "raceNote": "第三年参加JBC",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 108101,
+        "programGroup": null,
+        "programId": 20002,
+        "raceInstanceId": null,
+        "turn": 68
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 108102,
+        "programGroup": 0,
+        "programId": 80,
+        "raceInstanceId": 102001,
+        "turn": 70
+      }
+    ]
   },
   "108201": {
     "bonusData": [],
@@ -8989,7 +9993,9 @@
       {
         "startTurn": 12,
         "endTurn": 32,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 7000
       }
     ],
     "gameId": 108201,
@@ -9038,7 +10044,9 @@
       {
         "startTurn": 12,
         "endTurn": 32,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 7000
       }
     ],
     "gameId": 108202,
@@ -9087,7 +10095,9 @@
       {
         "startTurn": 12,
         "endTurn": 25,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 108301,
@@ -9137,7 +10147,9 @@
       {
         "startTurn": 12,
         "endTurn": 25,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 108302,
@@ -9211,7 +10223,11 @@
       67,
       69
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      34,
+      35
+    ]
   },
   "108402": {
     "bonusData": [],
@@ -9257,7 +10273,11 @@
       67,
       69
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      34,
+      35
+    ]
   },
   "108501": {
     "bonusData": [],
@@ -9631,13 +10651,17 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 24,
         "endTurn": 46,
         "count": 3,
-        "grade": 3
+        "grade": 3,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 108901,
@@ -9684,13 +10708,17 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 24,
         "endTurn": 46,
         "count": 3,
-        "grade": 3
+        "grade": 3,
+        "rank": 3,
+        "source": "count"
       }
     ],
     "gameId": 108902,
@@ -9737,7 +10765,9 @@
       {
         "startTurn": 12,
         "endTurn": 22,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 109001,
@@ -9764,7 +10794,10 @@
       68,
       69
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      45
+    ]
   },
   "109101": {
     "bonusData": [],
@@ -9786,7 +10819,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 109101,
@@ -9836,7 +10871,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 109102,
@@ -9905,11 +10942,23 @@
       43,
       45,
       56,
+      58,
       59,
       67,
       69
     ],
-    "star": 5
+    "raceNote": "第三年参加安田纪念",
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 7,
+        "determineRaceFlag": 109201,
+        "programGroup": 0,
+        "programId": 73,
+        "raceInstanceId": 101101,
+        "turn": 58
+      }
+    ]
   },
   "109301": {
     "bonusData": [],
@@ -9931,7 +10980,9 @@
       {
         "startTurn": 12,
         "endTurn": 31,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 109301,
@@ -9962,7 +11013,28 @@
       65
     ],
     "raceNote": "AI按生涯比赛处理，实际为强制休息",
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      41
+    ],
+    "specialRaces": [
+      {
+        "determineRace": 6,
+        "determineRaceFlag": 109302,
+        "programGroup": null,
+        "programId": 0,
+        "raceInstanceId": null,
+        "turn": 41
+      },
+      {
+        "determineRace": 5,
+        "determineRaceFlag": 109301,
+        "programGroup": 2400,
+        "programId": 75,
+        "raceInstanceId": 101301,
+        "turn": 41
+      }
+    ]
   },
   "109302": {
     "bonusData": [],
@@ -9984,7 +11056,9 @@
       {
         "startTurn": 12,
         "endTurn": 31,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 109302,
@@ -10015,7 +11089,28 @@
       65
     ],
     "raceNote": "AI按生涯比赛处理，实际为强制休息",
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      41
+    ],
+    "specialRaces": [
+      {
+        "determineRace": 6,
+        "determineRaceFlag": 109302,
+        "programGroup": null,
+        "programId": 0,
+        "raceInstanceId": null,
+        "turn": 41
+      },
+      {
+        "determineRace": 5,
+        "determineRaceFlag": 109301,
+        "programGroup": 2400,
+        "programId": 75,
+        "raceInstanceId": 101301,
+        "turn": 41
+      }
+    ]
   },
   "109401": {
     "bonusData": [],
@@ -10170,7 +11265,9 @@
       {
         "startTurn": 12,
         "endTurn": 26,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 109601,
@@ -10219,7 +11316,9 @@
       {
         "startTurn": 12,
         "endTurn": 24,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 109701,
@@ -10269,7 +11368,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 109801,
@@ -10319,7 +11420,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 109802,
@@ -10369,7 +11472,9 @@
       {
         "startTurn": 12,
         "endTurn": 30,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 109901,
@@ -10419,7 +11524,9 @@
       {
         "startTurn": 12,
         "endTurn": 30,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 109902,
@@ -10469,7 +11576,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 110001,
@@ -10520,7 +11629,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 110002,
@@ -10571,7 +11682,9 @@
       {
         "startTurn": 12,
         "endTurn": 27,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 4000
       }
     ],
     "gameId": 110201,
@@ -10621,7 +11734,9 @@
       {
         "startTurn": 12,
         "endTurn": 27,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 4000
       }
     ],
     "gameId": 110202,
@@ -10671,7 +11786,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 110301,
@@ -10698,7 +11815,11 @@
       67,
       69
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      30,
+      47
+    ]
   },
   "110401": {
     "bonusData": [],
@@ -10720,7 +11841,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 110401,
@@ -10748,7 +11871,10 @@
       69,
       71
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      45
+    ]
   },
   "110402": {
     "bonusData": [],
@@ -10770,7 +11896,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 110402,
@@ -10798,7 +11926,10 @@
       69,
       71
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      45
+    ]
   },
   "110501": {
     "bonusData": [],
@@ -10820,7 +11951,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 110501,
@@ -10871,7 +12004,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 110502,
@@ -10922,7 +12057,9 @@
       {
         "startTurn": 12,
         "endTurn": 33,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 8000
       }
     ],
     "gameId": 110601,
@@ -10971,7 +12108,9 @@
       {
         "startTurn": 12,
         "endTurn": 33,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 8000
       }
     ],
     "gameId": 110602,
@@ -11020,7 +12159,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 110701,
@@ -11067,7 +12208,9 @@
       {
         "startTurn": 12,
         "endTurn": 29,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 110702,
@@ -11228,7 +12371,28 @@
       68
     ],
     "raceNote": "第二年改赛NHK",
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      35
+    ],
+    "specialRaces": [
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 110901,
+        "programGroup": 0,
+        "programId": 164,
+        "raceInstanceId": 100701,
+        "turn": 32
+      },
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 0,
+        "programId": 165,
+        "raceInstanceId": 100901,
+        "turn": 33
+      }
+    ]
   },
   "110902": {
     "bonusData": [],
@@ -11274,7 +12438,28 @@
       68
     ],
     "raceNote": "第二年改赛NHK",
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      35
+    ],
+    "specialRaces": [
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 110901,
+        "programGroup": 0,
+        "programId": 164,
+        "raceInstanceId": 100701,
+        "turn": 32
+      },
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 0,
+        "programId": 165,
+        "raceInstanceId": 100901,
+        "turn": 33
+      }
+    ]
   },
   "111001": {
     "bonusData": [],
@@ -11382,7 +12567,9 @@
       {
         "startTurn": 12,
         "endTurn": 26,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 111101,
@@ -11430,7 +12617,9 @@
       {
         "startTurn": 12,
         "endTurn": 26,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 111102,
@@ -11636,7 +12825,10 @@
       69,
       71
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      45
+    ]
   },
   "111501": {
     "bonusData": [],
@@ -11658,7 +12850,9 @@
       {
         "startTurn": 12,
         "endTurn": 27,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 111501,
@@ -11686,7 +12880,12 @@
       69,
       71
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      28,
+      29,
+      66
+    ]
   },
   "111601": {
     "bonusData": [],
@@ -11733,7 +12932,17 @@
       71
     ],
     "raceNote": "第三年增加有马纪念",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 7,
+        "determineRaceFlag": 111610,
+        "programGroup": 700,
+        "programId": 81,
+        "raceInstanceId": 102301,
+        "turn": 71
+      }
+    ]
   },
   "111602": {
     "bonusData": [],
@@ -11780,7 +12989,17 @@
       71
     ],
     "raceNote": "第三年增加有马纪念",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 7,
+        "determineRaceFlag": 111610,
+        "programGroup": 700,
+        "programId": 81,
+        "raceInstanceId": 102301,
+        "turn": 71
+      }
+    ]
   },
   "111701": {
     "bonusData": [],
@@ -11802,7 +13021,9 @@
       {
         "startTurn": 12,
         "endTurn": 26,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 111701,
@@ -11830,7 +13051,10 @@
       59,
       71
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      47
+    ]
   },
   "111801": {
     "bonusData": [],
@@ -11852,7 +13076,9 @@
       {
         "startTurn": 12,
         "endTurn": 22,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 111801,
@@ -12035,7 +13261,9 @@
       {
         "startTurn": 12,
         "endTurn": 22,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 112101,
@@ -12064,7 +13292,17 @@
       69
     ],
     "raceNote": "第二年参加短距锦标",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 7,
+        "determineRaceFlag": 112110,
+        "programGroup": 2400,
+        "programId": 75,
+        "raceInstanceId": 101301,
+        "turn": 41
+      }
+    ]
   },
   "112102": {
     "bonusData": [],
@@ -12086,7 +13324,9 @@
       {
         "startTurn": 12,
         "endTurn": 22,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 112102,
@@ -12115,7 +13355,17 @@
       69
     ],
     "raceNote": "第二年参加短距锦标",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 7,
+        "determineRaceFlag": 112110,
+        "programGroup": 2400,
+        "programId": 75,
+        "raceInstanceId": 101301,
+        "turn": 41
+      }
+    ]
   },
   "112401": {
     "bonusData": [],
@@ -12159,7 +13409,10 @@
       67,
       69
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      23
+    ]
   },
   "112402": {
     "bonusData": [],
@@ -12203,7 +13456,10 @@
       67,
       69
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      23
+    ]
   },
   "112701": {
     "bonusData": [],
@@ -12339,7 +13595,10 @@
       67,
       69
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      22
+    ]
   },
   "113001": {
     "bonusData": [],
@@ -12384,7 +13643,10 @@
       68,
       69
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      45
+    ]
   },
   "113101": {
     "bonusData": [],
@@ -12451,7 +13713,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 113201,
@@ -12480,7 +13744,41 @@
       69
     ],
     "raceNote": "第一年底选择樱花赏(+第二年女王杯)",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 0,
+        "programId": 162,
+        "raceInstanceId": 100401,
+        "turn": 30
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 113201,
+        "programGroup": 0,
+        "programId": 205,
+        "raceInstanceId": 403501,
+        "turn": 30
+      },
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 0,
+        "programId": 167,
+        "raceInstanceId": 101401,
+        "turn": 43
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 113202,
+        "programGroup": 2601,
+        "programId": 1166,
+        "raceInstanceId": 101701,
+        "turn": 44
+      }
+    ]
   },
   "113202": {
     "bonusData": [],
@@ -12502,7 +13800,9 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 113202,
@@ -12531,7 +13831,41 @@
       69
     ],
     "raceNote": "第一年底选择樱花赏(+第二年女王杯)",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 0,
+        "programId": 162,
+        "raceInstanceId": 100401,
+        "turn": 30
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 113201,
+        "programGroup": 0,
+        "programId": 205,
+        "raceInstanceId": 403501,
+        "turn": 30
+      },
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 0,
+        "programId": 167,
+        "raceInstanceId": 101401,
+        "turn": 43
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 113202,
+        "programGroup": 2601,
+        "programId": 1166,
+        "raceInstanceId": 101701,
+        "turn": 44
+      }
+    ]
   },
   "113301": {
     "bonusData": [],
@@ -12575,7 +13909,11 @@
       67,
       71
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      35,
+      47
+    ]
   },
   "113401": {
     "bonusData": [],
@@ -12597,7 +13935,9 @@
       {
         "startTurn": 12,
         "endTurn": 22,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 113401,
@@ -12626,7 +13966,36 @@
       69
     ],
     "raceNote": "第三年参加京都纪念、天春",
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      30
+    ],
+    "specialRaces": [
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 0,
+        "programId": 9,
+        "raceInstanceId": 200401,
+        "turn": 50
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 113401,
+        "programGroup": 0,
+        "programId": 13,
+        "raceInstanceId": 201101,
+        "turn": 53
+      },
+      {
+        "determineRace": 3,
+        "determineRaceFlag": 113402,
+        "programGroup": 401,
+        "programId": 1076,
+        "raceInstanceId": 102701,
+        "turn": 55
+      }
+    ]
   },
   "113501": {
     "bonusData": [],
@@ -12648,7 +14017,9 @@
       {
         "startTurn": 12,
         "endTurn": 28,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 113501,
@@ -12677,7 +14048,33 @@
       71
     ],
     "raceNote": "第二年不打每日王冠，第三年选择有马纪念",
-    "star": 5
+    "star": 5,
+    "specialRaces": [
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 113501,
+        "programGroup": 500,
+        "programId": 76,
+        "raceInstanceId": 101601,
+        "turn": 43
+      },
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 200,
+        "programId": 168,
+        "raceInstanceId": 101501,
+        "turn": 43
+      },
+      {
+        "determineRace": 7,
+        "determineRaceFlag": 113502,
+        "programGroup": 700,
+        "programId": 81,
+        "raceInstanceId": 102301,
+        "turn": 71
+      }
+    ]
   },
   "113601": {
     "bonusData": [],
@@ -12699,7 +14096,9 @@
       {
         "startTurn": 12,
         "endTurn": 26,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 5000
       }
     ],
     "gameId": 113601,
@@ -12749,13 +14148,17 @@
       {
         "startTurn": 12,
         "endTurn": 23,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       },
       {
         "startTurn": 24,
         "endTurn": 36,
         "count": 1,
-        "grade": 3
+        "grade": 3,
+        "rank": 1,
+        "source": "count"
       }
     ],
     "gameId": 113701,
@@ -12826,7 +14229,10 @@
       69,
       71
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      22
+    ]
   },
   "114301": {
     "bonusData": [],
@@ -12870,7 +14276,10 @@
       69,
       71
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      53
+    ]
   },
   "114401": {
     "bonusData": [],
@@ -12917,7 +14326,28 @@
       71
     ],
     "raceNote": "选择第二年有马",
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      47
+    ],
+    "specialRaces": [
+      {
+        "determineRace": 1,
+        "determineRaceFlag": 0,
+        "programGroup": 700,
+        "programId": 81,
+        "raceInstanceId": 102301,
+        "turn": 47
+      },
+      {
+        "determineRace": 2,
+        "determineRaceFlag": 114401,
+        "programGroup": 0,
+        "programId": 6,
+        "raceInstanceId": 200101,
+        "turn": 48
+      }
+    ]
   },
   "114501": {
     "bonusData": [],
@@ -12961,7 +14391,11 @@
       59,
       71
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      22,
+      53
+    ]
   },
   "114901": {
     "bonusData": [],
@@ -12983,7 +14417,9 @@
       {
         "startTurn": 12,
         "endTurn": 22,
-        "count": 1
+        "count": 1,
+        "source": "fans",
+        "fans": 3000
       }
     ],
     "gameId": 114901,
@@ -13010,6 +14446,9 @@
       63,
       68
     ],
-    "star": 5
+    "star": 5,
+    "restrictTurns": [
+      44
+    ]
   }
 }

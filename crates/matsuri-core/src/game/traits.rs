@@ -152,7 +152,7 @@ impl Game for MatsuriGame {
                     actions.push(Action::FriendOuting);
                 }
             }
-            if self.base.can_self_race() {
+            if self.can_self_race() {
                 actions.push(Action::Race);
             }
             if !self.uma().flags.ill.is_empty() {
@@ -188,7 +188,7 @@ impl Game for MatsuriGame {
         if self.base.can_friend_outing() {
             actions.push(Action::FriendOuting);
         }
-        if self.base.can_self_race() {
+        if self.can_self_race() {
             actions.push(Action::Race);
         }
         if !self.uma().flags.ill.is_empty() {
@@ -295,13 +295,14 @@ impl Game for MatsuriGame {
                 discount_total
             );
         }
-        // ⑤ 剧本特例：友人出行解锁 + 疲劳回复 flag
+        // ⑤ 剧本特例：友人出行解锁 + 疲劳回复 flag（两个选项均生效）
         if event.id == super::event::FRIEND_OUT_EVENT_ID {
             self.base.friend.out_state = umasim::game::FriendOutState::AfterUnlock;
             self.fatigue_recovery = true;
             diag!(
-                "【状态】T{} 友人出行解锁 → 出行可用 + 疲劳回复 flag",
-                self.turn()
+                "【状态】T{} 友人出行解锁（选项{}）→ 出行可用 + 疲劳回复 flag",
+                self.turn(),
+                choice + 1
             );
         }
         // ⑥ 事件额外效果（演目 gauge / 解 debuff）
@@ -560,7 +561,7 @@ impl MatsuriGame {
                     len += 1;
                 }
             }
-            if self.base.can_self_race() {
+            if self.can_self_race() {
                 out[len] = Action::Race;
                 len += 1;
             }
@@ -603,7 +604,7 @@ impl MatsuriGame {
             out[len] = Action::FriendOuting;
             len += 1;
         }
-        if self.base.can_self_race() {
+        if self.can_self_race() {
             out[len] = Action::Race;
             len += 1;
         }

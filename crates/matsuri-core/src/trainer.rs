@@ -139,6 +139,21 @@ impl MatsuriTrainer {
         Ok(model.advice_slot_features())
     }
 
+    /// 501 智力位物理封顶 `(智力演目, 501 源槽, 封顶值)`（无 501 槽时 `None`）
+    ///
+    /// 供离线采样器把蒸馏头槽位矩阵的 501 智位格压到与生产
+    /// `assignment_value` 相同的物理上限（软罚非硬禁，跨演目溢出保留
+    /// 余量），两边打分口径一致。
+    pub fn advice_501_wit_cap(&self, game: &MatsuriGame) -> Result<Option<(usize, usize, f64)>> {
+        let model = Model::new_for_advice(
+            game,
+            &self.config.deck.trainer,
+            self.advice_head.as_deref(),
+            self.ignore_route_prior,
+        )?;
+        Ok(model.advice_501_wit_cap_current())
+    }
+
     /// 在普通动作打分阶段启用指定的搜索蒸馏权重。
     pub fn with_distilled_policy(mut self, policy: DistilledPolicy) -> Self {
         self.policy = Some(Arc::new(policy));
@@ -636,6 +651,13 @@ impl MatsuriTrainer {
                 self.advice_head.as_deref(),
                 self.ignore_route_prior,
             )?;
+            // 硬约束先行：被禁方案（201→0 卡演目真零）不参与手写择优；
+            // 全被禁时回落原候选集（fail-open 防死锁，assignment_value 的罚分
+            // 保持有限，此时仍按原估值排序）
+            let constraints = game.advice_hard_constraints();
+            let any_allowed = actions.iter().any(|action| {
+                matches!(action, Action::AssignAdvice(assign) if !constraints.forbids(assign))
+            });
             // 单遍取最大：与「全量排序取首项」等价（并列取最小下标；方案分不含 NaN）
             let mut best_value = f64::NEG_INFINITY;
             let mut best = 0;
@@ -643,6 +665,9 @@ impl MatsuriTrainer {
                 let Action::AssignAdvice(assign) = action else {
                     continue;
                 };
+                if any_allowed && constraints.forbids(assign) {
+                    continue;
+                }
                 let value = model.assignment_value(assign);
                 debug_assert!(!value.is_nan(), "教诲分配方案分不应为 NaN");
                 if value > best_value {
@@ -1458,13 +1483,21 @@ mod tests {
             .explain_action(&game, &actions)
             .expect("for_rollout 应启用 rollout_advice_head");
         assert_eq!(after_new.candidates, base_new.candidates);
+        // b2=10.0×5=+50 偏移；501 智位格受物理封顶（软罚）时该格偏移被
+        // 压至封顶值，含 501→智的方案总偏移可低至 +40，其余方案 +50
+        let diffs: Vec<f64> = after_rollout
+            .candidates
+            .iter()
+            .zip(base_rollout.candidates.iter())
+            .map(|((_, a), (_, b))| *a - *b)
+            .collect();
         assert!(
-            after_rollout
-                .candidates
-                .iter()
-                .zip(base_rollout.candidates.iter())
-                .all(|((_, a), (_, b))| (*a - *b) >= 49.9),
-            "for_rollout 应生效构造教诲头的 b2=10.0×5=+50 偏移"
+            diffs.iter().all(|diff| *diff >= 39.9),
+            "for_rollout 应生效构造教诲头的 b2 偏移（501 智位封顶除外）"
+        );
+        assert!(
+            diffs.iter().any(|diff| *diff >= 49.9),
+            "非 501 智位方案应获得完整 +50 偏移"
         );
     }
 }

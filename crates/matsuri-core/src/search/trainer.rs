@@ -2,6 +2,7 @@
 //!
 //! 公共类型、常量与该结构体定义在父模块。
 
+use super::advice::compliant_hand_index;
 use super::*;
 
 impl MatsuriSearchTrainer {
@@ -1272,10 +1273,8 @@ impl MatsuriSearchTrainer {
             && actions.len() > ADVICE_COARSE_TOPK
         {
             let scored = self.fallback.score_actions(game, actions)?;
-            let hand = scored
-                .iter()
-                .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
-                .map_or(0, |(idx, _)| *idx);
+            // 保送的手写 argmax 本身须硬约束合规（201 零卡位不保送）
+            let hand = compliant_hand_index(game, actions, &scored);
             if let Some(coarse) = &self.advice_full_coarse {
                 // 保持契约「每次搜索恰好消费决策流 1 次 next_u64」：由单字派生两段互不相交的子流
                 let base_seed = rng.next_u64();
@@ -1297,8 +1296,10 @@ impl MatsuriSearchTrainer {
                 )?;
                 ((subset, map, hand, shadow), res)
             } else {
-                let subset = actions.to_vec();
-                let map: Vec<usize> = (0..actions.len()).collect();
+                // 无粗筛器（search_n 未超过粗筛样本数）时精搜直接吃候选集，
+                // 同样先过硬约束过滤，被禁方案不进精搜（全被禁 fail-open 回落原集）
+                let map = allowed_advice_indices(game, actions);
+                let subset: Vec<Action> = map.iter().map(|&idx| actions[idx].clone()).collect();
                 if subset.len() < 2 {
                     self.set_external_luck(None);
                     return self.fallback.select_action(game, actions, rng);
@@ -1680,6 +1681,23 @@ impl MatsuriSearchTrainer {
         choices: &[Vec<EventChoice>],
         rng: &mut StdRng,
     ) -> Result<usize> {
+        // 追加稽古支配剪枝：满体力时回体下档不进搜索。阈值重估（上游 PR#24
+        // 修事件重复结算后）：game6356 turn57（98/108 = max-10）选下档
+        // +175 > 上档 +94 成立，近满不再剪；满体 turn56 选上档 +440 仍
+        // 成立，故硬剪只留满体。仍消费决策流 1 次，保持
+        // 「每次搜索恰好 1 次 next_u64」契约；不产出搜索摘要（同 fallback）。
+        if let Some(picked) = kensan_upper_choice(game, event, choices) {
+            let _ = rng.next_u64();
+            self.set_external_luck(None);
+            diag!(
+                "【搜索】T{} 事件#{} {} 满体力支配剪枝 → 第{}项（下档不进搜索）",
+                game.turn(),
+                event.id,
+                event.name,
+                picked
+            );
+            return Ok(picked);
+        }
         let mut dummy_rng = StdRng::seed_from_u64(0);
         let hand_index = self
             .fallback
@@ -1694,7 +1712,22 @@ impl MatsuriSearchTrainer {
                 Ok(self.with_utility_score(out))
             },
         )?;
-        let picked = out.best_action_idx;
+        let mut picked = out.best_action_idx;
+        // 近满体力（max-5..max，满体已硬剪）搜索翻案选回体下档时：手写
+        // 分差够大且配对差 CI 跨零，视为噪声翻案回落手写。max-10 的
+        // turn57 型局面不在守卫内（PR#24 后选下档成立，见剪枝注释）。
+        if picked != hand_index
+            && self.kensan_flip_is_noise(game, event, choices, hand_index, picked, &out)
+        {
+            diag!(
+                "【搜索】T{} 事件#{} {} 近满体力翻案配对 CI 跨零，回落手写第{}项",
+                game.turn(),
+                event.id,
+                event.name,
+                hand_index
+            );
+            picked = hand_index;
+        }
         let unbiased = self.eval_event_unbiased(game, event, picked, rng)?;
         if self.scope.darc.is_enabled() && self.peek_external_luck().is_none() {
             let index_map: Vec<usize> = (0..choices.len()).collect();
@@ -1716,13 +1749,28 @@ impl MatsuriSearchTrainer {
             );
         }
         let mean = out.action_results[picked].weighted_mean(out.radical_factor);
-        let display_baseline = if self.is_utility_mode() {
-            None
-        } else {
+        let display_baseline = if !self.is_utility_mode() {
             out.ordered_rollouts.as_ref().and_then(|ordered| {
                 let chosen_scores = ordered.per_candidate.get(picked)?;
                 self.compute_event_noop_baseline(game, ordered.root_seed, chosen_scores, mean)
             })
+        } else if self.can_invert_ordered_to_official() {
+            let chosen_official = out
+                .terminal_results
+                .get(picked)
+                .map_or(f64::NAN, |t| t.official_score.mean());
+            out.ordered_rollouts.as_ref().and_then(|ordered| {
+                let chosen_raw = ordered.per_candidate.get(picked)?;
+                let chosen_scores = self.map_ordered_row_for_display(chosen_raw);
+                self.compute_event_noop_baseline(
+                    game,
+                    ordered.root_seed,
+                    &chosen_scores,
+                    chosen_official,
+                )
+            })
+        } else {
+            None
         };
         self.finish_search(
             &out,
@@ -1777,6 +1825,152 @@ impl MatsuriSearchTrainer {
             ),
         }
         Ok(picked)
+    }
+
+    /// 追加稽古近满体力翻案是否只是搜索噪声（回落手写的条件，全部满足才回落）
+    ///
+    /// - 事件为追加稽古、手写选上档（期望体力为负）、搜索改选下档（回体）；
+    /// - 体力近满：`vital >= max_vital - 5`（下档回体 +5 大半溢出；原
+    ///   margin 15 覆盖 turn57 的 max-10，PR#24 修重复结算后该局面选
+    ///   下档成立，守卫收窄至 max-5，不再回落手写）；
+    /// - 手写分差 > 100（上档的 SP / 属性 / gauge / 羁绊优势明确）；
+    /// - 搜索配对差（下档 − 上档）95% CI 跨零：有有序样本时用 CRN 配对差
+    ///   （APEX 可逆时先还原官方分，与 `paired_se` 同口径），无序样本时
+    ///   回落非配对 SE。CI 不跨零说明搜索有真实证据，不回落。
+    fn kensan_flip_is_noise<A>(
+        &self,
+        game: &MatsuriGame,
+        event: &EventData,
+        choices: &[Vec<EventChoice>],
+        hand_index: usize,
+        picked: usize,
+        out: &SearchOutput<A, MatsuriTerminalStats>,
+    ) -> bool {
+        const NEAR_FULL_MARGIN: i32 = 5;
+        const HAND_DIFF_THRESHOLD: f64 = 100.0;
+        const CI_Z: f64 = 1.96;
+        if event.id != KENSAN_EVENT_ID || choices.len() != 2 {
+            return false;
+        }
+        let uma = game.uma();
+        if uma.vital < uma.max_vital - NEAR_FULL_MARGIN {
+            return false;
+        }
+        let (Some(hand_vital), Some(picked_vital)) = (
+            choices
+                .get(hand_index)
+                .and_then(|g| event_expected_vital(g)),
+            choices.get(picked).and_then(|g| event_expected_vital(g)),
+        ) else {
+            return false;
+        };
+        if hand_vital >= 0.0 || picked_vital <= 0.0 {
+            return false;
+        }
+        let Ok(hand_scores) = self.fallback.explain_event_choice(game, event, choices) else {
+            return false;
+        };
+        let hand_diff = hand_scores[hand_index] - hand_scores[picked];
+        if !hand_diff.is_finite() || hand_diff <= HAND_DIFF_THRESHOLD {
+            return false;
+        }
+        // 配对差 CI（picked − hand）：跨零 = 下界 <= 0
+        if let Some(ordered) = &out.ordered_rollouts
+            && let (Some(picked_row), Some(hand_row)) = (
+                ordered.per_candidate.get(picked),
+                ordered.per_candidate.get(hand_index),
+            )
+        {
+            let (picked_scores, hand_scores_row);
+            let (picked_ref, hand_ref): (&[Option<f64>], &[Option<f64>]) =
+                if self.can_invert_ordered_to_official() {
+                    picked_scores = self.map_ordered_row_for_display(picked_row);
+                    hand_scores_row = self.map_ordered_row_for_display(hand_row);
+                    (&picked_scores, &hand_scores_row)
+                } else {
+                    // 不可逆效用（SAU / APEX pt != 1）：配对差在效用尺度同样可比
+                    (picked_row, hand_row)
+                };
+            let (pair_count, mean_diff, se) = race_paired_diff(picked_ref, hand_ref);
+            if pair_count >= 2 && se.is_finite() {
+                return mean_diff - CI_Z * se <= 0.0;
+            }
+        }
+        // 无有序样本 / 配对不足：非配对 SE 兜底（同尺度均值差）
+        let (Some(picked_res), Some(hand_res)) = (
+            out.action_results.get(picked),
+            out.action_results.get(hand_index),
+        ) else {
+            return false;
+        };
+        let se_of = |res: &ActionResult| {
+            let n = res.count();
+            if n > 1 && res.stdev().is_finite() {
+                res.stdev() / f64::from(n).sqrt()
+            } else {
+                f64::INFINITY
+            }
+        };
+        let mean_diff = picked_res.weighted_mean(out.radical_factor)
+            - hand_res.weighted_mean(out.radical_factor);
+        let se = se_of(picked_res).hypot(se_of(hand_res));
+        mean_diff.is_finite() && mean_diff - CI_Z * se <= 0.0
+    }
+}
+
+/// 事件选项组的期望体力变化（组内行按 `prob` 加权；空组 `None`）
+fn event_expected_vital(group: &[EventChoice]) -> Option<f64> {
+    if group.is_empty() {
+        return None;
+    }
+    let total_prob: f64 = group.iter().map(|row| f64::from(row.prob.max(0))).sum();
+    if total_prob > 0.0 {
+        Some(
+            group
+                .iter()
+                .map(|row| f64::from(row.value.vital) * f64::from(row.prob.max(0)))
+                .sum::<f64>()
+                / total_prob,
+        )
+    } else {
+        Some(
+            group
+                .iter()
+                .map(|row| f64::from(row.value.vital))
+                .sum::<f64>()
+                / group.len() as f64,
+        )
+    }
+}
+
+/// 追加稽古（`400015106`）满体力支配剪枝：`vital >= max_vital` 时回体
+/// 下档被上档支配（上档属性 / SP / gauge / 羁绊 / 解 debuff 全面占优，
+/// 下档回体全部溢出），直接返回上档下标，下档不进搜索。阈值重估依据：
+/// PR#24 修重复结算后 turn57（max-10）下档 +175 > 上档 +94，近满剪枝
+/// （原 max-5）过宽；满体 turn56 上档 +440 仍支配。max-5..max 由
+/// `kensan_flip_is_noise` 软守卫（配对 CI 跨零才回落），其余交搜索。
+///
+/// 上 / 下档按选项期望体力符号识别（一负一正才剪），不写死选项顺序；
+/// 数据形态不符或体力未近满时返回 `None`，交正常搜索（fail-open）。
+fn kensan_upper_choice(
+    game: &MatsuriGame,
+    event: &EventData,
+    choices: &[Vec<EventChoice>],
+) -> Option<usize> {
+    if event.id != KENSAN_EVENT_ID || choices.len() != 2 {
+        return None;
+    }
+    let uma = game.uma();
+    if uma.vital < uma.max_vital {
+        return None;
+    }
+    match (
+        event_expected_vital(&choices[0])? < 0.0,
+        event_expected_vital(&choices[1])? < 0.0,
+    ) {
+        (true, false) => Some(0),
+        (false, true) => Some(1),
+        _ => None,
     }
 }
 

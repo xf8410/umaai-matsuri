@@ -367,7 +367,7 @@ impl MatsuriGame {
                 ura_period: self.plan.ura_period,
                 interlude: self.plan.interlude,
                 forced_rest: self.forced_rest,
-                self_race_available: self.base.can_self_race(),
+                self_race_available: self.can_self_race(),
                 practice: self.practice_acts(),
             },
             resources: ResourceView {

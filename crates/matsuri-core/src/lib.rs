@@ -31,13 +31,13 @@ pub use config::{
 pub use data::MatsuriData;
 pub use deck_config::{AdvicePreset, DEFAULT_DECK, DeckParams, DeckTable, deck_comp};
 pub use game::{
-    ActLedger, Action, AdviceLedger, BoardView, CampState, CampView, CheckPointNeed,
-    DISPLAY_HALF_FROM_STATUS, DeckError, DeckReport, DeckWarning, EVENT_LOG_CAPACITY, EventRecord,
-    FriendView, FusionPlan, FusionStep, MatsuriGame, MatsuriPerson, MatsuriView, MatsuriYear,
-    MemberView, PersonOrigin, PersonView, ResourcePreview, ResourceView, SCENARIO_START_TURN,
-    ScheduleView, SelfRace, Stage, TrainingBreakdown, TrainingLayers, TrainingPreview, TurnPlan,
-    TurnView, URA_START_TURN, UmaView, build_game, build_game_with_aptitude,
-    restore_displayed_gain,
+    ADVICE_HARD_PENALTY, ActLedger, Action, AdviceLedger, BoardView, CampState, CampView,
+    CheckPointNeed, DISPLAY_HALF_FROM_STATUS, DeckError, DeckReport, DeckWarning,
+    EVENT_LOG_CAPACITY, EventRecord, FriendView, FusionPlan, FusionStep, MatsuriGame,
+    MatsuriPerson, MatsuriView, MatsuriYear, MemberView, PersonOrigin, PersonView, ResourcePreview,
+    ResourceView, SCENARIO_START_TURN, ScheduleView, SelfRace, Stage, TrainingBreakdown,
+    TrainingLayers, TrainingPreview, TurnPlan, TurnView, URA_START_TURN, UmaView, build_game,
+    build_game_with_aptitude, restore_displayed_gain,
 };
 pub use heads::advice_head::{
     self, ADVICE_ACT_DIM, ADVICE_EFFECT_DIM, ADVICE_FEAT_DIM, ADVICE_GLOBAL_DIM,

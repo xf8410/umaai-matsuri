@@ -33,7 +33,7 @@ use matsuri_core::{
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use umaai::{BaseParams, FrameOutcome};
-use umaai_core::race_grades::{enabled_combinations, merge_by_aptitude};
+use umaai_core::race_grades::enabled_combinations;
 use umaai_core::{Array5, Array6, Data};
 use umasim::game::{Game, SupportCard, Trainer};
 use umasim::search::SearchConfig;
@@ -50,6 +50,23 @@ pub const FRIEND_FIRST_EVENT: i32 = 809052001;
 /// 搜索摘要投到显示分口径：E 与档次都按投影值（终端 / JSON 共用同一份）
 fn display_summary(summary: Option<SearchSummary>, turn: i32, bonus: i32) -> Option<SearchSummary> {
     summary.map(|s| projected_summary(&s, turn, bonus))
+}
+
+/// 从帧内 `lastAction` 还原同回合最近一次训练位（0–4）
+///
+/// 仅当动作发生在本回合、接口为 `exec_command`、`commandType == 1`（训练 / 演目排练）
+/// 且 `commandId` 映射到有效训练位时返回 `Some(train)`；其余情况（旧插件缺字段、
+/// 跨回合残留、休息 / 出行 / 治病 / 比赛 / 事件）一律返回 `None`。
+fn last_train_from_frame(frame: &ParsedFrame) -> Option<usize> {
+    let last = frame.last_action.as_ref()?;
+    if last.turn != Some(frame.status.turn)
+        || last.endpoint.as_deref() != Some("exec_command")
+        || last.command_type != Some(1)
+    {
+        return None;
+    }
+    let command_id = last.command_id?;
+    online::command_to_train(command_id).map(|(train, _)| train)
 }
 
 /// 比赛表变化提示：启用组合 + 变化回合（最多列 10 个）
@@ -766,7 +783,17 @@ impl OnlineSession {
     fn restore(&mut self, frame: &ParsedFrame) -> Result<(MatsuriGame, Vec<String>)> {
         ensure_local_cards(&frame.status.card_id)?;
         let params = self.params();
-        let FrameOutcome { game: base, notes } = frame.status.to_base_game(&params)?;
+        let FrameOutcome {
+            game: mut base,
+            notes,
+        } = frame.status.to_base_game(&params)?;
+        // 引擎 `apply_key_events` 会把含首次点击且未解锁的友人阶段覆写回 `BeforeUnlock`；
+        // 帧端显式回报 `friend_stage >= 3`（离开）时保留 `Away`，防止误回退。
+        if frame.status.friend_stage >= 3
+            && base.friend.out_state != umasim::game::FriendOutState::AfterUnlock
+        {
+            base.friend.out_state = umasim::game::FriendOutState::Away;
+        }
         // 入口阶段：本帧带决策面（人头已落位或预览非零）就按 `Train` 还原。
         // 真机 `isAfterTraining` 会「粘」在后续帧上（6311 T7 两帧都为 true，其中 `turn7_2`
         // 是完整训练屏），只看它会把可决策回合误判成 `AfterTrain` 而整天不给建议。
@@ -789,6 +816,7 @@ impl OnlineSession {
                 chara_effects: &frame.chara_effects,
                 story_id: frame.story_id,
                 skill_hints: frame.skill_hints.as_ref(),
+                last_train: last_train_from_frame(frame),
             },
             Arc::clone(&self.data),
             self.config.clone(),
@@ -826,8 +854,9 @@ impl OnlineSession {
             frame.proper_distance[3],
         ];
         let min_aptitude = self.config.deck.trainer.min_race_aptitude;
-        let merged = merge_by_aptitude(&self.race_tables, ground, distance, min_aptitude);
-        game.set_race_grades(merged.clone())?;
+        // 合并表 + 适性价差折扣同源算定（在线帧适性，含继承提升）
+        let merged =
+            game.apply_race_aptitudes(&self.race_tables, ground, distance, min_aptitude)?;
         if let Some(previous) = self.last_race_grades.as_deref()
             && previous != merged.as_slice()
         {
@@ -1178,6 +1207,7 @@ mod tests {
                 proper_ground: Vec::new(),
                 proper_distance: Vec::new(),
                 skill_hints: None,
+                last_action: None,
             };
             f.status.turn = turn;
             f.status.train_level_count[0] = train0_cnt;
@@ -1301,6 +1331,7 @@ mod tests {
                 proper_ground: Vec::new(),
                 proper_distance: Vec::new(),
                 skill_hints: None,
+                last_action: None,
             };
             f.status.turn = turn;
             f.status.train_level_count[2] = train2_cnt;
@@ -1458,6 +1489,7 @@ mod tests {
                 proper_ground: Vec::new(),
                 proper_distance: Vec::new(),
                 skill_hints: None,
+                last_action: None,
             };
             f.status.turn = turn;
             f
@@ -1526,5 +1558,132 @@ mod tests {
             Some(1),
             "pending_decision 必须刷新到最新帧的推荐方案"
         );
+    }
+
+    /// `lastAction → last_train`：仅同回合 `exec_command` 训练/稽古生效；跨回合与非训练安全返回 `None`
+    #[test]
+    fn last_train_from_frame_respects_turn_and_command_type() {
+        use crate::frame::LastActionFrame;
+
+        let mk = |turn: i32, last_action: Option<LastActionFrame>| {
+            let mut f = ParsedFrame {
+                status: umaai::BaseStatus::default(),
+                festa: matsuri_core::game::festa::FestaState::default(),
+                training: std::collections::BTreeMap::new(),
+                digest: 0,
+                chara_effects: Vec::new(),
+                story_id: None,
+                proper_ground: Vec::new(),
+                proper_distance: Vec::new(),
+                skill_hints: None,
+                last_action,
+            };
+            f.status.turn = turn;
+            f
+        };
+
+        // 同回合普通智训练（106 → 4）
+        let f_wit = mk(
+            56,
+            Some(LastActionFrame {
+                turn: Some(56),
+                endpoint: Some("exec_command".to_string()),
+                command_type: Some(1),
+                command_id: Some(106),
+            }),
+        );
+        assert_eq!(last_train_from_frame(&f_wit), Some(4));
+
+        // 同回合力演目稽古（5103 → 2）
+        let f_keiko = mk(
+            26,
+            Some(LastActionFrame {
+                turn: Some(26),
+                endpoint: Some("exec_command".to_string()),
+                command_type: Some(1),
+                command_id: Some(5103),
+            }),
+        );
+        assert_eq!(last_train_from_frame(&f_keiko), Some(2));
+
+        // 跨回合残留 → 忽略
+        let f_stale = mk(
+            57,
+            Some(LastActionFrame {
+                turn: Some(56),
+                endpoint: Some("exec_command".to_string()),
+                command_type: Some(1),
+                command_id: Some(106),
+            }),
+        );
+        assert_eq!(last_train_from_frame(&f_stale), None);
+
+        // 同回合休息（commandType = 3, commandId = 0）→ 忽略
+        let f_rest = mk(
+            1,
+            Some(LastActionFrame {
+                turn: Some(1),
+                endpoint: Some("exec_command".to_string()),
+                command_type: Some(3),
+                command_id: Some(0),
+            }),
+        );
+        assert_eq!(last_train_from_frame(&f_rest), None);
+
+        // 同回合治病（commandType = 7, commandId = 701）→ 忽略
+        let f_clinic = mk(
+            5,
+            Some(LastActionFrame {
+                turn: Some(5),
+                endpoint: Some("exec_command".to_string()),
+                command_type: Some(7),
+                command_id: Some(701),
+            }),
+        );
+        assert_eq!(last_train_from_frame(&f_clinic), None);
+
+        // 缺失 → None
+        assert_eq!(last_train_from_frame(&mk(56, None)), None);
+    }
+
+    /// 帧回报 `friend_stage >= 3`（离开）时，即使 `keyEvents` 含首次点击也不应被拉回 `BeforeUnlock`
+    #[test]
+    fn restore_preserves_friend_stage_away_over_key_events() -> Result<()> {
+        let mut session = session();
+        let sample = matsuri_core::testing::sample_game();
+        let mut status = umaai::BaseStatus {
+            scenario_id: 15,
+            uma_id: sample.uma().uma_id,
+            turn: 1,
+            vital: 100,
+            max_vital: 100,
+            motivation: 3,
+            five_status: [200; 5],
+            five_status_limit: [1200; 5],
+            card_id: vec![303174, 303114, 303004, 303224, 303204, 303234],
+            friend_stage: 3,
+            key_events: vec![FRIEND_FIRST_EVENT],
+            ..Default::default()
+        };
+        status.person_distribution = vec![vec![-1; 5]; 5];
+        let frame = ParsedFrame {
+            status,
+            festa: matsuri_core::game::festa::FestaState::default(),
+            training: std::collections::BTreeMap::new(),
+            digest: 1,
+            chara_effects: Vec::new(),
+            story_id: None,
+            proper_ground: Vec::new(),
+            proper_distance: Vec::new(),
+            skill_hints: None,
+            last_action: None,
+        };
+        let (game, _notes) = session.restore(&frame)?;
+        assert_eq!(
+            game.base.friend.out_state,
+            umasim::game::FriendOutState::Away,
+            "friend_stage >= 3 时应保留 Away，不应被 keyEvents 覆写回 BeforeUnlock"
+        );
+        Ok(())
     }
 }

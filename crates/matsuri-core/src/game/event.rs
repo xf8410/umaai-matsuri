@@ -372,7 +372,11 @@ impl MatsuriGame {
             .cloned()
             .ok_or_else(|| anyhow!("剧本事件缺行: 追加の稽古 {KENSAN_EVENT_ID}"))?;
         let mut event = event;
-        // 上档的理事长羁绊 +5 归到理事长人头（引擎按 `person_index` 定位事件归属）
+        // 上档羁绊 +5 结算记理事长（Yayoi）槽：选项文案「吾妻の絆ゲージ+5」
+        // 是剧本显示名，真机帧实证实际 +5 的是 `friendship_noncard_yayoi`
+        // 独立槽（game6356 T26→27 / T27→28 / T41→42 均 +5），吾妻卡羁绊
+        // 全程 100 封顶未动。文案对象 ≠ 结算对象，勿按文案改绑吾妻，
+        // 双记会重复 +5。与在线还原（`restore.rs`）同口径。
         event.person_index = self
             .person_index_of_type(umasim::game::PersonType::Yayoi)
             .map(|index| index as i32);
@@ -584,6 +588,47 @@ mod tests {
         assert_eq!(game.uma().vital, 55, "疲劳回复只回一次");
     }
 
+    /// 出行解锁事件选 2：同样 `AfterUnlock` + 疲劳回复 flag，可出行并触发正月/结局
+    #[test]
+    fn friend_out_choice2_also_unlocks() {
+        let mut game = sample_game();
+        game.base.turn = 8;
+        game.base.friend.out_state = FriendOutState::BeforeUnlock;
+        let event = Data::get().expect("数据已初始化").events.friend_events["out"].clone();
+        let mut rng = StdRng::seed_from_u64(2);
+        game.apply_event(&event, 1, &mut rng)
+            .expect("结算出行解锁事件选项 2");
+        assert_eq!(game.base.friend.out_state, FriendOutState::AfterUnlock);
+        assert!(game.fatigue_recovery, "选 2 也应获得疲劳回复 flag");
+        assert!(game.base.can_friend_outing(), "选 2 后同样可以友人出行");
+
+        for seed in 0..50_u64 {
+            let mut roll_rng = StdRng::seed_from_u64(seed);
+            assert!(
+                game.begin_events(&mut roll_rng)
+                    .iter()
+                    .all(|ev| ev.id != FRIEND_OUT_EVENT_ID),
+                "已解锁后不应再抽出行解锁事件"
+            );
+        }
+
+        game.base.turn = 24;
+        let mut events = Vec::new();
+        game.append_begin_friend_event(&mut events);
+        assert!(
+            events.iter().any(|ev| ev.id == 809052021),
+            "选 2 解锁后 T24 应触发友人正月事件"
+        );
+
+        game.base.turn = 77;
+        game.unresolved_events.clear();
+        game.queue_after_train_events();
+        assert!(
+            game.unresolved_events.iter().any(|ev| ev.id == 809052023),
+            "选 2 解锁后 T77 应触发友人结局事件"
+        );
+    }
+
     /// 事件 `add_flags` 由剧本侧补齐（引擎 `BaseGame::apply_base_event` 不结算）
     #[test]
     fn event_flags_are_applied() {
@@ -665,7 +710,7 @@ mod tests {
         assert!(!game.uma().flags.ill.contains(Ill::BAD_TRAINER));
     }
 
-    /// 追加稽古上档事件完整结算：SP+20 / 直前训练 +20 / 体力-5 / 理事长羁绊 +5 / gauge+1 / 解 debuff
+    /// 追加稽古上档事件完整结算：SP+20 / 直前训练 +20 / 体力-5 / 理事长羁绊 +5（文案显示吾妻）/ gauge+1 / 解 debuff
     #[test]
     fn kensan_upper_event_applies_all_effects() {
         let mut game = sample_game();
@@ -688,6 +733,8 @@ mod tests {
         game.base.set_last_train(0);
         game.uma_mut().flags.bad_trainer = true;
         game.uma_mut().flags.ill.insert(Ill::BAD_TRAINER);
+        let azuma = game.friend_person_index().expect("友人吾妻人头");
+        let azuma_friendship = game.persons[azuma].friendship();
         let yayoi = game
             .person_index_of_type(umasim::game::PersonType::Yayoi)
             .expect("理事长人头");
@@ -707,7 +754,12 @@ mod tests {
         assert_eq!(
             game.persons[yayoi].friendship(),
             yayoi_friendship + 5,
-            "理事长羁绊 +5"
+            "理事长羁绊 +5（帧实证结算槽；文案「吾妻の絆ゲージ」仅显示名）"
+        );
+        assert_eq!(
+            game.persons[azuma].friendship(),
+            azuma_friendship,
+            "吾妻卡羁绊不动"
         );
         assert_eq!(game.acts.gauge.iter().sum::<i32>(), 1, "最低演目 gauge +1");
         assert!(!game.uma().flags.bad_trainer, "解一个 debuff");
