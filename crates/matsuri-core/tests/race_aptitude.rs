@@ -53,7 +53,7 @@ struct AiPresets {
     race_grades: BTreeMap<String, Vec<i32>>,
 }
 
-/// 掩码快照：raceNote 44 匹 + freeRaces 121 匹逐匹复算（min 适性 = D，与三档配置一致）
+/// 掩码快照：raceNote 45 匹（上游 0.4.1 给烈焰快驹补 raceNote 后 +1） + freeRaces 121 匹逐匹复算（min 适性 = D，与三档配置一致）
 ///
 /// - 每区间可赛回合数（合并等级非 0 且不低于区间 `grade` 门槛）≥ `count`，
 ///   否则该马娘义务不可达、整局必作废；
@@ -69,7 +69,7 @@ fn free_race_mask_snapshot_all_uma() -> Result<()> {
 
     assert_eq!(rows.len(), 276, "umaDB 马娘总数快照");
     let note_count = rows.values().filter(|row| row.race_note.is_some()).count();
-    assert_eq!(note_count, 44, "raceNote 非空匹数快照");
+    assert_eq!(note_count, 45, "raceNote 非空匹数快照");
     let free_count = rows
         .values()
         .filter(|row| !row.free_races.is_empty())
