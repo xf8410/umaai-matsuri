@@ -214,6 +214,8 @@ class CharacterCard:
     original_name:str = None
     is_translated:bool = False
     route_races: list[RouteRaceData] = field(default_factory=list)
+    restrict_turns: list[int] = field(default_factory=list)  # 强制不比赛回合（0 基）
+    program_groups: dict[int, tuple] = field(default_factory=dict)  # program_id -> (program_group, race_instance_id)
 
 @dataclass
 class SupportCardEffect:

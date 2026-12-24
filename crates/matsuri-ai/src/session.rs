@@ -33,7 +33,7 @@ use matsuri_core::{
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use umaai::{BaseParams, FrameOutcome};
-use umaai_core::race_grades::{enabled_combinations, merge_by_aptitude};
+use umaai_core::race_grades::enabled_combinations;
 use umaai_core::{Array5, Array6, Data};
 use umasim::game::{Game, SupportCard, Trainer};
 use umasim::search::SearchConfig;
@@ -854,8 +854,9 @@ impl OnlineSession {
             frame.proper_distance[3],
         ];
         let min_aptitude = self.config.deck.trainer.min_race_aptitude;
-        let merged = merge_by_aptitude(&self.race_tables, ground, distance, min_aptitude);
-        game.set_race_grades(merged.clone())?;
+        // 合并表 + 适性价差折扣同源算定（在线帧适性，含继承提升）
+        let merged =
+            game.apply_race_aptitudes(&self.race_tables, ground, distance, min_aptitude)?;
         if let Some(previous) = self.last_race_grades.as_deref()
             && previous != merged.as_slice()
         {

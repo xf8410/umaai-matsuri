@@ -365,6 +365,8 @@ class Umadb:
             chara_card.available_skill_set = available_skill_set_dict[card.skill_set_id]
             chara_card.upgrade_skill_set = skill_upgrade_description_dict[card.id]
             chara_card.route_races = route_race_dict[card.id]
+            chara_card.restrict_turns = sorted(restrict_dict.get(card.chara_id, []))
+            chara_card.program_groups = program_groups
             card_dict[card.id] = chara_card
         for card in card_rarity_data:
             chara_card: CharacterCard = card_dict[card.card_id]

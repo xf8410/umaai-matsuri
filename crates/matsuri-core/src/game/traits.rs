@@ -152,7 +152,7 @@ impl Game for MatsuriGame {
                     actions.push(Action::FriendOuting);
                 }
             }
-            if self.base.can_self_race() {
+            if self.can_self_race() {
                 actions.push(Action::Race);
             }
             if !self.uma().flags.ill.is_empty() {
@@ -188,7 +188,7 @@ impl Game for MatsuriGame {
         if self.base.can_friend_outing() {
             actions.push(Action::FriendOuting);
         }
-        if self.base.can_self_race() {
+        if self.can_self_race() {
             actions.push(Action::Race);
         }
         if !self.uma().flags.ill.is_empty() {
@@ -561,7 +561,7 @@ impl MatsuriGame {
                     len += 1;
                 }
             }
-            if self.base.can_self_race() {
+            if self.can_self_race() {
                 out[len] = Action::Race;
                 len += 1;
             }
@@ -604,7 +604,7 @@ impl MatsuriGame {
             out[len] = Action::FriendOuting;
             len += 1;
         }
-        if self.base.can_self_race() {
+        if self.can_self_race() {
             out[len] = Action::Race;
             len += 1;
         }

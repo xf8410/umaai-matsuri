@@ -96,7 +96,11 @@ impl Trainer<MatsuriGame> for StochasticAdviceTrainer {
         }
 
         let feats = self.hand.extract_advice_slot_features(game)?;
-        let slot_scores = Self::eval_slot_matrix(&self.head, &feats);
+        let mut slot_scores = Self::eval_slot_matrix(&self.head, &feats);
+        // 501 智力位物理封顶与生产同口径（软罚非硬禁）
+        if let Some((wit_act, source, cap)) = self.hand.advice_501_wit_cap(game)? {
+            slot_scores[wit_act][source] = slot_scores[wit_act][source].min(cap);
+        }
 
         let mut perms = Vec::with_capacity(actions.len());
         let mut logits = Vec::with_capacity(actions.len());
@@ -110,6 +114,7 @@ impl Trainer<MatsuriGame> for StochasticAdviceTrainer {
                 anyhow::ensure!(s < RLADV_SLOTS, "教诲槽位下标越界: {s}");
                 sum += slot_scores[act][s];
             }
+            sum -= game.advice_hard_penalty(assign);
             let logit = sum / self.temp;
             anyhow::ensure!(logit.is_finite(), "教诲窗口 logit 非有限值: {logit}");
             perms.push(assign.0);
@@ -429,7 +434,11 @@ mod tests {
         let feats_w0 = trainer
             .extract_advice_slot_features(&game_w0)
             .expect("提取 W0 特征");
-        let mat_w0 = StochasticAdviceTrainer::eval_slot_matrix(&head, &feats_w0);
+        let mut mat_w0 = StochasticAdviceTrainer::eval_slot_matrix(&head, &feats_w0);
+        if let Some((wit_act, source, cap)) = trainer.advice_501_wit_cap(&game_w0).expect("封顶")
+        {
+            mat_w0[wit_act][source] = mat_w0[wit_act][source].min(cap);
+        }
         let exp_w0 = trainer
             .explain_action(&game_w0, &actions_w0)
             .expect("生产 W0 解释");
@@ -437,12 +446,13 @@ mod tests {
             let Action::AssignAdvice(assign) = action else {
                 panic!("应为 AssignAdvice");
             };
-            let samp_score: f64 = assign
+            let mut samp_score: f64 = assign
                 .0
                 .iter()
                 .enumerate()
                 .map(|(act, &s)| mat_w0[act][usize::from(s)])
                 .sum();
+            samp_score -= game_w0.advice_hard_penalty(assign);
             assert!(
                 (samp_score - prod_score).abs() < 1e-3,
                 "W0 采样器打分应与生产一致: samp={samp_score}, prod={prod_score}"
@@ -458,7 +468,11 @@ mod tests {
         let feats_w4 = trainer
             .extract_advice_slot_features(&game_w4)
             .expect("提取 W4 特征");
-        let mat_w4 = StochasticAdviceTrainer::eval_slot_matrix(&head, &feats_w4);
+        let mut mat_w4 = StochasticAdviceTrainer::eval_slot_matrix(&head, &feats_w4);
+        if let Some((wit_act, source, cap)) = trainer.advice_501_wit_cap(&game_w4).expect("封顶")
+        {
+            mat_w4[wit_act][source] = mat_w4[wit_act][source].min(cap);
+        }
         let exp_w4 = trainer
             .explain_action(&game_w4, &actions_w4)
             .expect("生产 W4 解释");
@@ -466,12 +480,13 @@ mod tests {
             let Action::AssignAdvice(assign) = action else {
                 panic!("应为 AssignAdvice");
             };
-            let samp_score: f64 = assign
+            let mut samp_score: f64 = assign
                 .0
                 .iter()
                 .enumerate()
                 .map(|(act, &s)| mat_w4[act][usize::from(s)])
                 .sum();
+            samp_score -= game_w4.advice_hard_penalty(assign);
             assert!(
                 (samp_score - prod_score).abs() < 1e-3,
                 "W4 采样器打分应与生产一致: samp={samp_score}, prod={prod_score}"

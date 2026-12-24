@@ -52,7 +52,14 @@ impl MatsuriGame {
             if free.end_turn as i32 != turn {
                 continue;
             }
-            let won = self.base.uma.count_free_race(free);
+            // 名次义务：模拟比赛按胜利结算（名次恒 1），胜场即名次达标场次；
+            // rank 要求来自 master condition_value_1（special::FREE_RACE_RANK）
+            let rank_req =
+                super::special::free_race_rank(self.base.uma.chara_id(), free.end_turn as i32);
+            let won = super::special::count_rank_qualifying(
+                &vec![1; self.base.uma.count_free_race(free) as usize],
+                rank_req,
+            );
             if won >= free.count {
                 met += 1;
             } else {
@@ -582,6 +589,25 @@ mod tests {
         assert_eq!(game.uma().motivation, before.motivation + 1);
         let bonus = game.presentation_bonus();
         assert_eq!(bonus.race_bonus, 100, "本番大成功比赛加成 +100%");
+    }
+
+    /// turn 67 是正常回合：目标赛与正式演出（End）同回合并存，互不吞没
+    ///
+    /// game6356 实证：目白阿尔丹 107101 turn 67 `isRacing=true` 且训练表为空
+    /// （目标赛回合），raceHistory 新增 67；正式演出在同回合 End 结算，
+    /// turn 68 帧 checkPoints 出现 schedule 3 大成功。umaDB 曾漏登记 67，
+    /// 模型会把该回合当普通回合训练、漏掉强制比赛。
+    #[test]
+    fn finals_turn_keeps_target_race() {
+        let mut game = crate::testing::sample_game_with_uma(107101);
+        game.turn = 67;
+        game.plan = game.derive_plan();
+        assert!(game.plan.race, "T67 应为阿尔丹目标赛回合");
+        assert_eq!(game.plan.check_point, Some(2), "T67 End 正式演出");
+        game.acts.level = [6; 5];
+        game.settle_turn_end().expect("结算失败");
+        assert!(game.finals_done, "正式演出照常结算");
+        assert_eq!(game.check_points[2], CheckPointResult::GreatSuccess);
     }
 
     #[test]

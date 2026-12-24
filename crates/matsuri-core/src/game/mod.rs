@@ -16,6 +16,7 @@ pub mod person;
 pub mod restore;
 pub mod roster;
 pub mod settle;
+pub mod special;
 pub mod stage;
 pub mod train;
 pub mod traits;
@@ -34,7 +35,7 @@ use umasim::game::base::BaseGame;
 use umasim::game::{CardTrainingEffect, Game, InheritInfo, SupportCard, TrainingBasicTable};
 
 pub use action::Action;
-pub use advice::{FusionPlan, FusionStep};
+pub use advice::{ADVICE_HARD_PENALTY, FusionPlan, FusionStep};
 pub use deck::{DeckError, DeckReport, DeckWarning};
 pub use person::{MatsuriPerson, PersonOrigin};
 pub use stage::{CampState, Stage, TurnPlan, URA_START_TURN};
@@ -300,6 +301,16 @@ pub struct MatsuriGame {
     skill_pool_prior: DeckPoolPrior,
     /// 在线帧实测技能池快照（`restore` 注入；离线局为 `None`，rollout 零分配拷贝）
     online_skill_snapshot: Option<OnlineSkillSnapshot>,
+    /// 逐回合适性价差折扣（合并比赛表时按启用组合适性档算定；空 = 中性 1.0）
+    ///
+    /// 下标 = turn（0 基，72 项与比赛等级表同长）。只进自选比赛估值
+    /// （`value::Model::estimated_race_reward_and_pt`），不改比赛结算本身：
+    /// D 组合的 G1 与 A 组合的 G1 结算同价，但估值不再同价。
+    race_aptitude_factors: Arc<[f64]>,
+    /// 微光飞驹誓约状态（1054 专属；其他马娘恒 `None`）。
+    /// 4 选 1 决策面与在线帧解析未接线（见 `special::OathState`），
+    /// 状态字段先行，计数/估值口径在 `special` 模块。
+    pub oath: Option<special::OathState>,
 }
 
 impl Deref for MatsuriGame {
@@ -498,6 +509,8 @@ impl MatsuriGame {
                 avg_base_cost: 0.0,
             },
             online_skill_snapshot: None,
+            race_aptitude_factors: Arc::from(Vec::new()),
+            oath: None,
         };
         game.deck_kinds_ge5 = game.compute_deck_kinds_ge5();
         game.rebuild_skill_pool_prior();
@@ -637,7 +650,9 @@ impl MatsuriGame {
 
     /// 按 umaDB 适性合并比赛等级表（模拟侧建局时算一次）
     ///
-    /// 模拟不建模「继承提升适性」，适性在整局里是静态的；数据缺失（旧 umaDB）时
+    /// 默认用 umaDB 静态适性，不建模「继承提升适性」；离线要对齐继承后口径时
+    /// 改走 [`Self::apply_race_aptitudes`] 传继承后档位（配置入口见
+    /// `TrainerConfig::race_aptitude_override`）。数据缺失（旧 umaDB）时
     /// 保持现有等级表不变，等价回退 `[sim].race_grades`。
     pub fn apply_uma_race_aptitudes(
         &mut self,
@@ -650,7 +665,7 @@ impl MatsuriGame {
         if uma.proper_ground.len() != 2 || uma.proper_distance.len() != 4 {
             return Ok(());
         }
-        let merged = umaai_core::race_grades::merge_by_aptitude(
+        self.apply_race_aptitudes(
             tables,
             [uma.proper_ground[0], uma.proper_ground[1]],
             [
@@ -660,16 +675,56 @@ impl MatsuriGame {
                 uma.proper_distance[3],
             ],
             min_aptitude,
-        );
-        self.set_race_grades(merged)
+        )?;
+        Ok(())
+    }
+
+    /// 按给定适性合并比赛等级表，并同步算定逐回合适性价差折扣
+    ///
+    /// `ground = [草, 泥]`、`distance = [短, 英, 中, 长]`（1–8 = G–S），
+    /// 与在线帧 `properGround` / `properDistance` 同口径：离线继承后覆盖与
+    /// 在线每帧重算都应走这里，等级表、掩码、折扣三者同源不漂移。
+    /// 返回合并后的等级表（在线变化提示等消费方免再算一遍）。
+    pub fn apply_race_aptitudes(
+        &mut self,
+        tables: &std::collections::BTreeMap<String, Vec<i32>>,
+        ground: [i32; 2],
+        distance: [i32; 4],
+        min_aptitude: i32,
+    ) -> Result<Vec<i32>> {
+        let merged =
+            umaai_core::race_grades::merge_by_aptitude(tables, ground, distance, min_aptitude);
+        let factors = race_aptitude_factors(tables, ground, distance, min_aptitude, merged.len());
+        self.set_race_grades(merged.clone())?;
+        self.race_aptitude_factors = Arc::from(factors);
+        Ok(merged)
+    }
+
+    /// 某回合自选比赛的适性价差折扣（0–1；未算定 / 越界时中性 1.0）
+    pub(crate) fn race_aptitude_factor(&self, turn: i32) -> f64 {
+        usize::try_from(turn)
+            .ok()
+            .and_then(|turn| self.race_aptitude_factors.get(turn).copied())
+            .unwrap_or(1.0)
     }
 
     /// 替换比赛等级表并重算自选比赛区间掩码
     ///
     /// 适性过滤（`race_grades::merge_by_aptitude`）改表后调用：`free_races` 的掩码是从
     /// 等级表算出的派生态，不重算会继续按旧表走。帧内适性可能被继承提升，故在线每帧重算。
+    ///
+    /// 只给合并结果、不给适性时逐回折扣无从算起，清回中性 1.0（不沿用旧适性的折扣）；
+    /// 在线路径应改走 [`Self::apply_race_aptitudes`] 才能吃到适性价差。
+    /// 当前回合可否自选比赛：引擎判定 + restrict_turn 强制不比赛拦截
+    /// （1144 T47 语义未确认不硬拦，见 `special::RESTRICT_TURNS`）。
+    pub(crate) fn can_self_race(&self) -> bool {
+        self.base.can_self_race()
+            && !special::is_restrict_turn(self.base.uma.chara_id(), self.turn())
+    }
+
     pub fn set_race_grades(&mut self, grades: Vec<i32>) -> Result<()> {
         self.base.race_grades = Arc::new(grades);
+        self.race_aptitude_factors = Arc::from(Vec::new());
         let grades = Arc::clone(&self.base.race_grades);
         for free in &mut self.base.uma.free_races {
             free.update_turn_mask(grades.as_slice())?;
@@ -1033,6 +1088,8 @@ impl MatsuriGame {
             config: self.config.clone(),
             skill_pool_prior: self.skill_pool_prior,
             online_skill_snapshot: self.online_skill_snapshot,
+            race_aptitude_factors: Arc::clone(&self.race_aptitude_factors),
+            oath: self.oath,
         }
     }
 
@@ -1261,6 +1318,81 @@ fn lowest_act(level: &Array5, gauge: &Array5) -> usize {
     best
 }
 
+/// 「场地 × 距离」组合表名与适性下标（`ground` 下标，`distance` 下标）
+///
+/// 与 `data/ai_config.toml [presets.race_grades]` 八表同名；`dirt_long`
+/// 全零被生成脚本省略，查表缺失即跳过该组合。
+const RACE_COMBINATIONS: [(&str, usize, usize); 8] = [
+    ("turf_short", 0, 0),
+    ("turf_mile", 0, 1),
+    ("turf_mid", 0, 2),
+    ("turf_long", 0, 3),
+    ("dirt_short", 1, 0),
+    ("dirt_mile", 1, 1),
+    ("dirt_mid", 1, 2),
+    ("dirt_long", 1, 3),
+];
+
+/// 适性档 → 自选比赛奖励估值折扣（启发式，非游戏公式）
+///
+/// 合并表只回答「能不能打」，奖励事件只按等级取价：D 组合的 G1 与 A 组合的
+/// G1 在估值里原先同价，AI 可能为义务区间选 D 组合回合。按组合适性档
+/// （场地 / 距离取低者）打折表达「能打但不该打」：A 以上不打折，B / C / D
+/// 逐档降价但保持为正——义务期限的硬保底（`forced_race`）不受影响，
+/// 区间内只剩 D 组合回合时仍会补足，不做硬排除。数值待特殊赛程基线
+/// （泥英 / 草短 / 草长 / 106201）与真机帧校准，不作胜率解释。
+fn aptitude_reward_factor(tier: i32) -> f64 {
+    match tier {
+        7.. => 1.0,
+        6 => 0.90,
+        5 => 0.75,
+        4 => 0.55,
+        _ => 0.35,
+    }
+}
+
+/// 逐回合适性价差折扣：每回合取「启用组合中最高等级」的组合里适性最好的一档
+///
+/// 与合并表同口径：组合启用 ⇔ 场地与距离适性都 ≥ `min_aptitude`；
+/// 等级 1 最高、4 最低、0 无比赛。同回合多个组合并列最高等级时按
+/// 适性最好者计（玩家实际会选适性好的那场）；无启用比赛的回合折扣 1.0
+/// （该回合本来就不能自选，折扣无消费方）。
+fn race_aptitude_factors(
+    tables: &std::collections::BTreeMap<String, Vec<i32>>,
+    ground: [i32; 2],
+    distance: [i32; 4],
+    min_aptitude: i32,
+    turns: usize,
+) -> Vec<f64> {
+    (0..turns)
+        .map(|turn| {
+            let mut best: Option<(i32, i32)> = None;
+            for (name, ground_index, distance_index) in RACE_COMBINATIONS {
+                let tier = ground[ground_index].min(distance[distance_index]);
+                if ground[ground_index] < min_aptitude || distance[distance_index] < min_aptitude {
+                    continue;
+                }
+                let Some(grade) = tables
+                    .get(name)
+                    .and_then(|table| table.get(turn).copied())
+                    .filter(|grade| *grade > 0)
+                else {
+                    continue;
+                };
+                best = Some(match best {
+                    None => (grade, tier),
+                    Some((best_grade, _best_tier)) if grade < best_grade => (grade, tier),
+                    Some((best_grade, best_tier)) if grade == best_grade => {
+                        (best_grade, best_tier.max(tier))
+                    }
+                    Some(current) => current,
+                });
+            }
+            best.map_or(1.0, |(_, tier)| aptitude_reward_factor(tier))
+        })
+        .collect()
+}
+
 /// 从引擎配置与剧本资产装配一局剧本局面（终端样例外壳与剧本侧测试共用）
 ///
 /// 数据根与配置由宿主注入：本函数只读宿主给的 [`Config`] 与 [`MatsuriData`]，不碰任何路径。
@@ -1273,20 +1405,29 @@ pub fn build_game(cfg: &Config, data: Arc<MatsuriData>) -> Result<MatsuriGame> {
         data,
     )
 }
-/// 建局并按 umaDB 适性合并比赛等级表（模拟侧入口）
+/// 建局并按适性合并比赛等级表（模拟侧入口）
 ///
 /// 与 [`build_game`] 的唯一差别：建局后用马娘适性 + `min_race_aptitude` 重算等级表
-/// 与自选比赛掩码。模拟不建模继承提升适性，所以整局只需在开局算这一次。
+/// 与自选比赛掩码。适性来源：配置了 `race_aptitude_override`（继承后档位）时用覆盖值，
+/// 与在线开局帧口径对齐；未配置时用 umaDB 静态适性（默认行为不变）。
+/// 模拟不建模局中继承事件，整局只需在开局算这一次。
 pub fn build_game_with_aptitude(
     cfg: &Config,
     config: &crate::MatsuriConfig,
     data: Arc<MatsuriData>,
 ) -> Result<MatsuriGame> {
     let mut game = build_game(cfg, data)?.with_config(config.clone());
-    game.apply_uma_race_aptitudes(
-        &cfg.presets.race_grades,
-        config.deck.trainer.min_race_aptitude,
-    )?;
+    let trainer = &config.deck.trainer;
+    if let Some(aptitude) = trainer.race_aptitude_override {
+        game.apply_race_aptitudes(
+            &cfg.presets.race_grades,
+            aptitude.proper_ground,
+            aptitude.proper_distance,
+            trainer.min_race_aptitude,
+        )?;
+    } else {
+        game.apply_uma_race_aptitudes(&cfg.presets.race_grades, trainer.min_race_aptitude)?;
+    }
     Ok(game)
 }
 
@@ -1452,6 +1593,53 @@ mod tests {
             "只剩草英里（A）"
         );
         assert_ne!(before, *game.base.race_grades, "等级表应被替换");
+    }
+
+    /// 适性价差：最高等级只来自 D 组合时折扣 0.55；同等级有 A 组合时不打折
+    #[test]
+    fn race_aptitude_factor_discounts_low_tier_combination() {
+        let mut game = crate::testing::sample_game_with_uma(107101);
+        let mut tables = std::collections::BTreeMap::new();
+        tables.insert("turf_mid".to_string(), vec![2; 72]);
+        tables.insert("dirt_mile".to_string(), vec![1; 72]);
+        // 继承后开局帧口径：草 A / 泥 D、英 B / 中 A → G1 只来自泥英（D 档）
+        game.apply_race_aptitudes(&tables, [7, 4], [3, 6, 7, 4], 4)
+            .expect("合并等级表");
+        assert_eq!(game.base.race_grades[67], 1, "合并等级取泥英 G1");
+        assert_eq!(game.race_aptitude_factor(67), 0.55, "D 组合 G1 估值打折");
+        // 泥升到 C：同一 G1 折扣放宽到 0.75（门槛仍是 D，不升 C）
+        game.apply_race_aptitudes(&tables, [7, 5], [3, 6, 8, 4], 4)
+            .expect("合并等级表");
+        assert_eq!(game.race_aptitude_factor(67), 0.75, "C 组合 G1 折扣");
+        // 草中也升到 G1：同等级取适性最好者，不打折
+        tables.insert("turf_mid".to_string(), vec![1; 72]);
+        game.apply_race_aptitudes(&tables, [7, 4], [3, 6, 7, 4], 4)
+            .expect("合并等级表");
+        assert_eq!(game.race_aptitude_factor(67), 1.0, "A 组合 G1 不打折");
+        // 只给合并结果、不给适性：折扣清回中性，不沿用旧适性
+        game.set_race_grades(vec![1; 72]).expect("替换等级表");
+        assert_eq!(game.race_aptitude_factor(67), 1.0, "无适性信息时中性");
+    }
+
+    /// 继承后适性覆盖：umaDB 泥 F 不启用泥地组合，覆盖泥 D 后启用
+    #[test]
+    fn race_aptitude_override_enables_inherited_combination() {
+        let mut game = crate::testing::sample_game_with_uma(107101);
+        let mut tables = std::collections::BTreeMap::new();
+        tables.insert("turf_mid".to_string(), vec![2; 72]);
+        tables.insert("dirt_mile".to_string(), vec![1; 72]);
+        game.apply_uma_race_aptitudes(&tables, 4)
+            .expect("umaDB 适性合并");
+        assert_eq!(
+            game.base.race_grades[66], 2,
+            "umaDB 泥 F：泥英组合不启用，只剩草中 G2"
+        );
+        game.apply_race_aptitudes(&tables, [7, 4], [3, 6, 7, 4], 4)
+            .expect("继承后适性合并");
+        assert_eq!(
+            game.base.race_grades[66], 1,
+            "继承后泥 D：泥英组合启用，合并出 G1"
+        );
     }
 
     /// 区间未达标：在区间最后一回合的 End 判定失败（终止），终局跳过奖励

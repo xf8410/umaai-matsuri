@@ -25,6 +25,7 @@ use umasim::search::{
 
 use crate::config::{MatsuriConfig, SearchSchemeKind, SearchScopeConfig};
 use crate::diag;
+use crate::game::event::KENSAN_EVENT_ID;
 use crate::game::{Action, MatsuriGame};
 use crate::luck::{ActualChoiceInput, DecisionInput, DecisionSurface, LuckTracker, P90Config};
 use crate::risk_config::DarcTrace;
@@ -347,6 +348,7 @@ impl MatsuriSearchTrainer {
 }
 
 mod advice;
+pub(crate) use advice::allowed_advice_indices;
 mod apex;
 mod darc;
 mod game;

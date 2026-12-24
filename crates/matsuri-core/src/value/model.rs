@@ -4,6 +4,21 @@
 
 use super::*;
 
+/// 教诲硬约束惩罚（蒸馏头 / 手写槽位矩阵填充后统一扣除）
+///
+/// 仅 201（含転成槽）落在 0 编组卡担当演目时得意率无编组卡可发（真零）。
+/// 用大惩罚而非 `-inf`：801 硬约束可能把 201 槽强制推到 0 卡位使全部候选
+/// 违规，此时仍须能按违规数最少者排序，而不是整批不可比。
+/// 501 落智力演目非真零（跨演目溢出小正），改物理封顶软罚，见
+/// [`Model::advice_501_wit_cap`]。
+use crate::game::ADVICE_HARD_PENALTY;
+
+/// 501 智力位物理封顶的跨演目溢出余量比例：封顶 = 智位物理值 +
+/// 该比例 ×（最佳非智位物理值 − 智位物理值）。智担当参加其他演目稽古
+/// （-25）带入的打折是小正溢出，量级远小于本演目正收益，取 1/4 为
+/// 停车保留联合最优可能，同时压掉蒸馏头把智位估平的虚高。
+const ADVICE_501_WIT_OVERFLOW_RATIO: f64 = 0.25;
+
 impl<'a> Model<'a> {
     /// 构造模型（预计算局面上下文；跳过仅教诲窗口用到的统计，需要静态数据已初始化）
     pub(crate) fn new(game: &'a MatsuriGame, cfg: &'a TrainerConfig) -> Result<Self> {
@@ -509,7 +524,8 @@ impl<'a> Model<'a> {
         out
     }
 
-    /// 教诲分配方案估值（与 `apply_assignment` 的 801 硬约束同口径）
+    /// 教诲分配方案估值（与 `apply_assignment` 的 801 硬约束同口径；
+    /// 硬约束被禁方案的罚分已在槽位价值矩阵填充时扣除，见 `build_advice_cache`）
     pub(crate) fn assignment_value(&self, assign: &AdviceAssignment) -> f64 {
         if assign.0.iter().any(|slot| *slot >= 5) {
             return f64::NEG_INFINITY;
@@ -630,6 +646,45 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// 501 智力位物理封顶：返回 `(智力演目, 501 源槽, 封顶值)`，无 501 槽时 `None`
+    ///
+    /// 501 本演目稽古回体（+5）使体力打折为零，但智担当参加其他演目稽古
+    /// （-25）会带入打折——跨演目小正溢出，非物理零，故不硬禁。封顶 =
+    /// 手写物理值（`slot_value`，含転成聚合的其他效果分量）+ 溢出余量
+    /// （[`ADVICE_501_WIT_OVERFLOW_RATIO`] × 与最佳非智位的物理差）。
+    /// 生产矩阵与离线采样器共用同一封顶（经
+    /// `MatsuriTrainer::advice_501_wit_cap`），打分口径一致。
+    pub(crate) fn advice_501_wit_cap_current(&self) -> Option<(usize, usize, f64)> {
+        self.advice_501_wit_cap(&self.build_advice_ctx())
+    }
+
+    pub(super) fn advice_501_wit_cap(&self, actx: &AdviceCtx) -> Option<(usize, usize, f64)> {
+        let source = self
+            .game
+            .advice_slots()
+            .iter()
+            .position(|base| *base == 501)?;
+        let wit_act = self
+            .game
+            .data
+            .acts
+            .iter()
+            .position(|row| row.train == 4)
+            .unwrap_or(4);
+        let phys = |act: usize| {
+            let level = self.game.acts.level[act].clamp(1, 10) as usize;
+            let effect = self.game.advice_effect_of(source, level);
+            self.slot_value(&effect, act, actx)
+        };
+        let phys_wit = phys(wit_act);
+        let phys_best = (0..5)
+            .filter(|act| *act != wit_act)
+            .map(phys)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let margin = ADVICE_501_WIT_OVERFLOW_RATIO * (phys_best - phys_wit).max(0.0);
+        Some((wit_act, source, phys_wit + margin))
+    }
+
     /// 建立教诲分配查表（槽位价值 5×5 + 801 目标演目）
     fn build_advice_cache(&self) -> AdviceCache {
         let mut slot = [[0.0f64; 5]; 5];
@@ -657,6 +712,24 @@ impl<'a> Model<'a> {
                     *cell = self.slot_value(&effect, act, &actx);
                 }
             }
+        }
+        // 硬约束在蒸馏头 / 手写槽位矩阵填充之后统一生效：头学不到的物理
+        // 真零不靠头自觉。槽身份看基础 id，転成槽（701(fusion201)）仍保留
+        // 基础教诲效果，故同口径受约束；801 强制换位后的有效布局由
+        // `assignment_value` 的 `effective_assignment` 查这张表，自然同口径。
+        let base_slots = self.game.advice_slots();
+        for (act, row) in slot.iter_mut().enumerate() {
+            for (source, cell) in row.iter_mut().enumerate() {
+                if base_slots[source] == 201 && actx.cards[act] <= 0.0 {
+                    *cell -= ADVICE_HARD_PENALTY;
+                }
+            }
+        }
+        // 501 智力位物理封顶（软罚）：只压超物理格，不禁方案。手写矩阵
+        // 本身即物理值，封顶恒不绑定；蒸馏头估平虚高时压回物理上限。
+        if let Some((wit_act, source, cap)) = self.advice_501_wit_cap(&actx) {
+            let cell = &mut slot[wit_act][source];
+            *cell = cell.min(cap);
         }
         let target_801 = self.game.advice_fused().contains(&801).then(|| {
             (0..5)
@@ -1082,6 +1155,11 @@ impl<'a> Model<'a> {
     }
 
     /// 比赛奖励期望与期望 PT 增益（目标赛 / URA 决赛 / 自选赛按等级取事件；五维与 PT 分别吃倍率）
+    ///
+    /// 自选赛另乘适性价差折扣（`MatsuriGame::race_aptitude_factor`，合并比赛表时
+    /// 按启用组合适性档算定）：D 组合的 G1 不再与 A 组合的 G1 同价。
+    /// 目标赛 / URA 是强制赛程，适性不构成选择，不打折；折扣只进估值，
+    /// 比赛结算与义务期限硬保底（`forced_race`）不受影响。
     fn estimated_race_reward_and_pt(&self) -> (f64, f64) {
         let key = if self.game.plan.ura_race {
             match self.game.turn() {
@@ -1134,6 +1212,11 @@ impl<'a> Model<'a> {
                 + self.flags_value(row.remove_flags.as_ref(), -1.0);
             total += weight * row_val;
             pt_total += weight * f64::from(scaled.status_pt[5]);
+        }
+        if !self.game.plan.race && !self.game.plan.ura_race {
+            let factor = self.game.race_aptitude_factor(self.game.turn());
+            total *= factor;
+            pt_total *= factor;
         }
         (total, pt_total)
     }
@@ -1528,8 +1611,12 @@ impl<'a> Model<'a> {
             * card_factor;
         train_value +=
             f64::from(effect.dual_sub_gain) * 0.35 * (train + keiko * 0.5) * staff * card_factor;
-        train_value += f64::from(effect.deyilv) / 50.0 * 3.0 * train * cards;
-        train_value += f64::from(effect.hint_rate) / 80.0 * 0.5 * train * cards;
+        // 得意率 / 灵感率按担当演目发给编组卡：本职卡全额、非本职卡按其本职轴
+        // 权重折算（见 `advice_weighted_cards`），不再按全部卡数等权，
+        // 否则 0 本职卡的低轴演目（如根性）会被担当人数虚高。
+        let weighted_cards = self.advice_weighted_cards(act, actx);
+        train_value += f64::from(effect.deyilv) / 50.0 * 3.0 * train * weighted_cards;
+        train_value += f64::from(effect.hint_rate) / 80.0 * 0.5 * train * weighted_cards;
         let mut value = train_value * self.advice.train;
         // 稽古类（按窗口内预计排练次数、参与人数与卡位有效度折算）
         let mut keiko_value = 0.0;
@@ -1602,6 +1689,48 @@ impl<'a> Model<'a> {
         };
         let vital = rows.get(train).map_or(0, |row| row[6]);
         f64::from(-vital).max(0.0) / 25.0
+    }
+
+    /// 得意率 / 灵感率的本职加权编组卡数
+    ///
+    /// 机制：加成按担当演目发给人头，落位权重只加到该卡本职训练位。
+    /// 故本职卡按 `轴权重 × headroom` 全额（与 `main_gain` 项同口径），
+    /// 非本职卡按其本职轴权重折算再打对折（收益在回本职位，不在本演目）；
+    /// 本职卡为 0 且本演目轴权重低时封顶，避免担当人数多的低价值演目虚高。
+    /// 担当口径与 `build_advice_ctx` 一致（可用回合 + `Stage::End` 瞄准下一周期）。
+    fn advice_weighted_cards(&self, act: usize, actx: &AdviceCtx) -> f64 {
+        let axis_w =
+            |axis: usize| self.cfg.status_weights[axis].clamp(0.15, 1.5) * actx.headroom[axis];
+        let effective_turn = if matches!(self.game.stage, Stage::End) {
+            self.game.turn() + 1
+        } else {
+            self.game.turn()
+        };
+        let deck_len = self.game.base.deck.len();
+        let mut weighted = 0.0;
+        for (index, person) in self.game.persons.iter().enumerate() {
+            if person.act != Some(act)
+                || person.origin != PersonOrigin::Card
+                || index >= deck_len
+                || !self.game.person_is_available_at(index, effective_turn)
+            {
+                continue;
+            }
+            let card_type = self.game.base.deck[index].card_type;
+            if !(0..5).contains(&card_type) {
+                continue;
+            }
+            let axis = card_type as usize;
+            weighted += if axis == act {
+                axis_w(axis)
+            } else {
+                0.5 * axis_w(axis)
+            };
+        }
+        if actx.native_cards[act] <= 0.0 && self.cfg.status_weights[act] < 0.3 {
+            weighted = weighted.min(0.25);
+        }
+        weighted
     }
 
     /// 预计该演目训练位上的普通训练次数（含达标急迫加权）

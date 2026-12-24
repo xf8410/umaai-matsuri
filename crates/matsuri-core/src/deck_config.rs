@@ -207,6 +207,14 @@ pub struct TrainerConfig {
     /// 低于该值的「场地 / 距离」组合视为马娘不能参赛，合并比赛等级表时整段排除。
     #[serde(default = "default_min_race_aptitude")]
     pub min_race_aptitude: i32,
+    /// 离线建局的继承后适性覆盖（红因子档位；缺省 `None` = 用 umaDB 静态适性）
+    ///
+    /// 在线每帧用帧 `properGround` / `properDistance` 重算比赛表；离线模拟不建模
+    /// 继承事件，靠红因子改适性的马娘（泥改草、英里改中等）在此填继承后的档位，
+    /// 与在线开局帧口径对齐。只影响建局时合并的比赛等级表与自选比赛掩码，
+    /// 不改 umaDB 本身；局中第二次继承的适性提升仍不建模（静态覆盖，整局不变）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub race_aptitude_override: Option<RaceAptitudeOverride>,
     /// 五维策略权重（官方评分边际之外的偏好；默认全 1）
     pub status_weights: [f64; 5],
     /// 属性 / 资源 / 事件的折算权重
@@ -224,6 +232,21 @@ pub struct TrainerConfig {
     /// 第三年合宿结束～T71 的稽古兑现（缺省段 = 关闭；URA 不参与）
     #[serde(default)]
     pub endgame: EndgameConfig,
+}
+
+/// 继承后适性覆盖：与帧 `properGround` / `properDistance` 同口径（1–8 = G–S）
+///
+/// `proper_ground = [草, 泥]`，`proper_distance = [短, 英, 中, 长]`；
+/// 例：目白阿尔丹 107101 继承后开局帧为草 A / 泥 D、短 E / 英 B / 中 A / 长 D，
+/// 写 `proper_ground = [7, 4]`、`proper_distance = [3, 6, 7, 4]`
+/// （umaDB 静态值为泥 F / 中 A，不填覆盖时泥地组合不启用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RaceAptitudeOverride {
+    /// 场地适性 `[草, 泥]`（1–8 = G–S）
+    pub proper_ground: [i32; 2],
+    /// 距离适性 `[短, 英, 中, 长]`（1–8 = G–S）
+    pub proper_distance: [i32; 4],
 }
 
 /// 动态权重旋钮（逐回合调制；全部默认 `0.0` = 关闭，完全退化成静态打分）
@@ -385,6 +408,7 @@ impl Default for TrainerConfig {
             friend_outing_idle_vital: 55,
             free_race_urgency: 1.764718,
             min_race_aptitude: 4,
+            race_aptitude_override: None,
             status_weights: [0.994888, 0.542242, 0.407084, 0.156003, 0.860951],
             weights: ValueWeights {
                 vital: 5.730157,
@@ -887,6 +911,18 @@ fn validate_trainer(trainer: &TrainerConfig) -> Result<()> {
         (1..=8).contains(&trainer.min_race_aptitude),
         "trainer.min_race_aptitude 应在 1–8（G–S）"
     );
+    if let Some(aptitude) = &trainer.race_aptitude_override {
+        ensure!(
+            aptitude
+                .proper_ground
+                .iter()
+                .chain(&aptitude.proper_distance)
+                .all(|value| (1..=8).contains(value)),
+            "trainer.race_aptitude_override 应在 1–8（G–S，实际 ground={:?} distance={:?}）",
+            aptitude.proper_ground,
+            aptitude.proper_distance
+        );
+    }
     for (index, weight) in trainer.status_weights.iter().enumerate() {
         ensure!(
             weight.is_finite() && *weight >= 0.0,

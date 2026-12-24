@@ -1220,3 +1220,127 @@ fn event_rollout_uses_rollout_trainer_instead_of_fallback() {
         );
     }
 }
+
+/// 满体力追加稽古选上档：支配剪枝下档不进搜索（不产出搜索摘要）
+#[test]
+fn kensan_full_vital_picks_upper_choice() {
+    let mut cfg = MatsuriConfig::default();
+    cfg.search.search_n = 1;
+    cfg.search.event = true;
+    let trainer = MatsuriSearchTrainer::new(cfg, SearchConfig::default().with_search_n(1))
+        .expect("搜索训练员");
+    let mut game = crate::testing::sample_game();
+    game.stage = Stage::Begin;
+    game.plan = game.derive_plan();
+    game.uma_mut().vital = game.uma().max_vital;
+    let choice = |status: i32, pt: i32, vital: i32| {
+        vec![EventChoice {
+            value: umaai_core::gamedata::ActionValue {
+                status_pt: [status, 0, 0, 0, 0, pt],
+                vital,
+                ..umaai_core::gamedata::ActionValue::default()
+            },
+            ..EventChoice::default()
+        }]
+    };
+    let event = EventData {
+        id: 400015106,
+        name: "追加の稽古".to_string(),
+        choices: vec![choice(20, 20, -5), choice(5, 0, 5)],
+        ..EventData::default()
+    };
+    game.set_pending_events(vec![event.clone()]);
+    let mut rng = StdRng::seed_from_u64(7);
+    let picked = trainer
+        .select_event_choice(&game, &event, &event.choices, &mut rng)
+        .expect("事件决策");
+    assert_eq!(picked, 0, "满体力追加稽古应选上档而非回体下档");
+    assert!(
+        trainer.last_search().is_none(),
+        "支配剪枝不进搜索，不应留下搜索摘要"
+    );
+}
+
+/// 粗筛保送 route 预设：预设方案合规且在保送集合内，预筛 Top-24 与
+/// 粗筛保送合并（`ensure_protected`，两条粗筛路径共用）都不得淘汰它；
+/// 硬约束违规方案（201 零卡位）不在允许集内；501 智力位软封顶仍在允许集内。
+#[test]
+fn coarse_filter_protects_route_preset_and_drops_forbidden() {
+    use super::advice::{
+        advice_hard_compliant, advice_protected_indices, ensure_protected, route_preset_index,
+    };
+
+    let mut cfg = MatsuriConfig::default();
+    cfg.search.search_n = 1;
+    cfg.search.advice = true;
+    let trainer = MatsuriSearchTrainer::new(cfg, SearchConfig::default().with_search_n(1))
+        .expect("搜索训练员");
+    let mut game = crate::testing::sample_game();
+    game.turn = 2;
+    game.stage = Stage::Begin;
+    game.plan = game.derive_plan();
+    game.ensure_base_advice();
+    // 编组卡回本职演目：根性演目 0 编组卡担当（默认构成 [2,1,1,0,1]）
+    let deck_len = game.base.deck.len();
+    for index in 0..deck_len {
+        let card_type = game.base.deck[index].card_type;
+        if (0..5).contains(&card_type) {
+            game.persons[index].act = Some(card_type as usize);
+        }
+    }
+    let actions = game.advice_actions();
+    assert_eq!(actions.len(), 120);
+
+    let preset = route_preset_index(&game, &actions).expect("turn2 应有 route 预设方案");
+    assert!(
+        advice_hard_compliant(&game, &actions[preset]),
+        "route 预设方案应硬约束合规"
+    );
+    let protected = advice_protected_indices(&game, &actions, preset);
+    assert!(protected.contains(&preset), "保送集合应含 route 预设");
+
+    // 粗筛存活表（按分降序的原下标）不含预设时，保送合并必须把它并入 Top-24
+    let mut alive: Vec<usize> = (0..actions.len()).filter(|&i| i != preset).collect();
+    ensure_protected(&mut alive, &protected, ADVICE_RACE_COARSE_KEEP);
+    assert_eq!(
+        alive.len(),
+        ADVICE_RACE_COARSE_KEEP,
+        "保送后保持 Top-24 规模"
+    );
+    assert!(alive.contains(&preset), "粗筛 Top-24 必须保送 route 预设");
+
+    // 预筛（UCB 路径入口）同样保送预设，且子集全合规、手写 argmax 合规
+    let (_, map, hand) = trainer
+        .prune(&game, &actions, ADVICE_RACE_COARSE_KEEP)
+        .expect("预筛");
+    assert!(map.contains(&preset), "预筛 Top-24 必须保送 route 预设");
+    assert!(
+        map.iter()
+            .all(|&index| advice_hard_compliant(&game, &actions[index])),
+        "预筛子集不得含硬约束违规方案"
+    );
+    assert!(
+        advice_hard_compliant(&game, &actions[hand]),
+        "保送的手写 argmax 本身须合规"
+    );
+
+    // 硬约束允许集：201 零卡位方案被剔除，501 智力位与预设保留
+    let allowed = allowed_advice_indices(&game, &actions);
+    assert!(allowed.contains(&preset), "预设应在允许集内");
+    let find_assign = |slots: [u8; 5]| {
+        actions
+            .iter()
+            .position(|action| matches!(action, Action::AssignAdvice(assign) if assign.0 == slots))
+            .expect("排列应在候选内")
+    };
+    // slots = [101, 201, 301, 401, 501]：[0,1,2,3,4] 为 501 在智力位
+    assert!(
+        allowed.contains(&find_assign([0, 1, 2, 3, 4])),
+        "501 智力位非真零，软封顶不剔除"
+    );
+    // [4,0,2,1,3] 为 201 在根性位（0 编组卡担当）、501 在速位
+    assert!(
+        !allowed.contains(&find_assign([4, 0, 2, 1, 3])),
+        "201 零编组卡位方案应被硬约束剔除"
+    );
+}

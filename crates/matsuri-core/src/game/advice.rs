@@ -16,7 +16,7 @@ use crate::advice_effect::AdviceSlotEffect;
 use crate::data::{AdviceEffect, FusionEffectKind, MatsuriData};
 use crate::deck_config::FusionPair;
 use crate::diag;
-use crate::game::MatsuriGame;
+use crate::game::{MatsuriGame, PersonOrigin};
 
 /// 预计算的教诲与融合效果查表（建局一次算定，热路径 O(1) 直取）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -376,6 +376,63 @@ pub struct FusionOutcome {
 /// 基础教诲 `base` 当前所在的**未融合**槽位（纯函数：只读槽位与融合位，不吃局面）
 fn unfused_act_of(slots: &[i32; 5], fused: &[i32; 5], base: i32) -> Option<usize> {
     (0..5).find(|act| slots[*act] == base && fused[*act] == 0)
+}
+
+/// 教诲硬约束罚分（生产估值与离线采样器共用同一口径）
+pub const ADVICE_HARD_PENALTY: f64 = 1_000_000.0;
+
+/// 教诲分配硬约束（game6356 turn12 实证的真零落位）
+///
+/// - 基础 201 槽（含転成）不得落在 0 编组卡担当的演目：得意率按担当演目
+///   发给编组卡，无编组卡担当即真零（guest 不吃得意率）。
+/// - 基础 501 落智力演目**不再硬禁**：本演目稽古回体使体力打折为零，但
+///   智担当参加其他演目稽古（-25）会带入打折，有跨演目小正溢出，硬禁
+///   可能封死联合最优停车。改估值层物理封顶（软罚），见
+///   `Model::advice_501_wit_cap`。
+///
+/// 判定按 801 硬约束交换后的**有效落位**，与 `apply_assignment` /
+/// `assignment_value` 同口径：交换把 201 推进 0 卡演目的方案要禁。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AdviceHardConstraints {
+    /// 基础 id 为 201 的源槽下标
+    source_201: Option<usize>,
+    /// 転成 id 为 801 的源槽下标
+    source_801: Option<usize>,
+    /// 801 硬约束的目标演目（担当人数最多者）
+    target_801: Option<usize>,
+    /// 各演目是否 0 编组卡担当
+    zero_card_act: [bool; 5],
+}
+
+impl AdviceHardConstraints {
+    /// 该分配方案在 801 交换后的有效落位下是否被硬约束禁止
+    pub(crate) fn forbids(&self, assign: &AdviceAssignment) -> bool {
+        self.violations(assign) > 0
+    }
+
+    /// 违规项数（201 零卡演目计一项，与生产槽位罚分对应）
+    pub(crate) fn violations(&self, assign: &AdviceAssignment) -> usize {
+        if assign.0.iter().any(|slot| *slot >= 5) {
+            return 1;
+        }
+        let mut effective = assign.0;
+        if let (Some(source), Some(target)) = (self.source_801, self.target_801)
+            && usize::from(effective[target]) != source
+            && let Some(position) = (0..5).find(|act| usize::from(effective[*act]) == source)
+        {
+            effective.swap(target, position);
+        }
+        let act_of = |source: Option<usize>| {
+            source.and_then(|slot| (0..5).find(|act| usize::from(effective[*act]) == slot))
+        };
+        let mut count = 0;
+        if let Some(act) = act_of(self.source_201)
+            && self.zero_card_act[act]
+        {
+            count += 1;
+        }
+        count
+    }
 }
 
 impl MatsuriGame {
@@ -852,6 +909,38 @@ impl MatsuriGame {
                 self.turn()
             );
         }
+    }
+
+    /// 教诲分配硬约束上下文（一次局面算定，供候选过滤逐方案判定）
+    pub(crate) fn advice_hard_constraints(&self) -> AdviceHardConstraints {
+        let mut card_counts = [0usize; 5];
+        for person in &self.persons {
+            if person.origin == PersonOrigin::Card
+                && let Some(act) = person.act
+                && act < 5
+            {
+                card_counts[act] += 1;
+            }
+        }
+        let source_801 = (0..5).find(|slot| self.advice.fused[*slot] == 801);
+        AdviceHardConstraints {
+            // 転成槽的基础 id 仍留在 slots 里：按基础 id 找源槽，融合后同样受约束
+            source_201: (0..5).find(|slot| self.advice.slots[*slot] == 201),
+            source_801,
+            target_801: source_801.and_then(|_| self.advice_constraint_target()),
+            zero_card_act: card_counts.map(|count| count == 0),
+        }
+    }
+
+    /// 该分配方案是否被教诲硬约束禁止（按 801 交换后的有效落位判定）
+    pub fn advice_assignment_forbidden(&self, assign: &AdviceAssignment) -> bool {
+        self.advice_hard_constraints().forbids(assign)
+    }
+
+    /// 该分配方案的教诲硬约束罚分（违规项数 × [`ADVICE_HARD_PENALTY`]，
+    /// 与生产槽位矩阵逐项扣除同口径，供离线采样器对齐）
+    pub fn advice_hard_penalty(&self, assign: &AdviceAssignment) -> f64 {
+        self.advice_hard_constraints().violations(assign) as f64 * ADVICE_HARD_PENALTY
     }
 
     /// 401+801 硬约束的目标演目：担当人数最多者（并列取下标小者）

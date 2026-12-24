@@ -507,7 +507,11 @@ fn race_advice_and_event_surfaces() {
     assert_eq!(rng.next_u64(), probe.next_u64());
     let summary = trainer.last_search().expect("advice summary");
     assert_eq!(summary.chosen, chosen);
-    assert_eq!(summary.candidates.len(), advice_actions.len());
+    // 硬约束过滤后精搜只吃允许集（201→0 卡方案不进搜索）
+    assert_eq!(
+        summary.candidates.len(),
+        allowed_advice_indices(&advice_game, &advice_actions).len()
+    );
     assert!(
         summary
             .candidates
@@ -1296,20 +1300,27 @@ fn sau_advice_coarse_exposes_shadow_top48() {
         .advice_full_coarse
         .as_ref()
         .expect("coarse searcher");
-    let hand_index = 0usize;
+    // hand 取硬约束允许集首项
+    let allowed = allowed_advice_indices(&game, &actions);
+    let hand_index = *allowed.first().expect("允许集非空");
+    let protected = super::advice::advice_protected_indices(&game, &actions, hand_index);
     let mut rng = StdRng::seed_from_u64(9904);
     let (subset, map, shadow) = trainer
         .coarse_filter_advice_full(coarse, &game, &actions, hand_index, &mut rng)
         .expect("coarse filter");
     let shadow = shadow.expect("SAU 粗筛必须返回影子集合");
     assert!(shadow.len() <= ADVICE_RACE_COARSE_SHADOW);
-    assert_eq!(shadow.len(), actions.len().min(ADVICE_RACE_COARSE_SHADOW));
+    assert_eq!(shadow.len(), allowed.len().min(ADVICE_RACE_COARSE_SHADOW));
     assert!(subset.len() <= ADVICE_RACE_COARSE_KEEP + 1);
     assert_eq!(subset.len(), map.len());
     for &index in &map {
         assert!(
-            index == hand_index || shadow.contains(&index),
-            "正式 Race 候选（非 hand 保送）必须落在 Top48 影子集合内: {index}"
+            protected.contains(&index) || shadow.contains(&index),
+            "正式 Race 候选（非保送）必须落在 Top48 影子集合内: {index}"
+        );
+        assert!(
+            allowed.contains(&index),
+            "粗筛晋级集不得含被禁方案: {index}"
         );
     }
 }
@@ -1914,4 +1925,208 @@ fn rollout_advice_head_isolates_root_fallback_and_keeps_default_exact() {
         sum_c.hand_index, sum_a.hand_index,
         "rollout_advice_head 不应改变根部 fallback 的 hand_index"
     );
+}
+
+/// 硬约束回归（game6356 turn12）：201→0 编组卡担当演目的方案不得进入
+/// prune / 全 120 粗筛 / 精搜，hand 保送不得塞回被禁方案，全被禁时
+/// fail-open 回落原候选集；501→智力演目（turn24）软封顶仍进搜索
+#[test]
+fn advice_hard_constraints_block_search_paths() {
+    let mut game = crate::testing::sample_game();
+    game.turn = 24;
+    game.plan = game.derive_plan();
+    game.set_advice(true, [101, 201, 301, 401, 501], [0; 5]);
+    // 根性演目（act3）0 编组卡担当，其余演目均有卡担当
+    let pattern = [0usize, 0, 1, 2, 4];
+    let mut card_idx = 0usize;
+    for person in &mut game.persons {
+        if person.origin == crate::game::PersonOrigin::Card {
+            person.act = Some(pattern[card_idx % pattern.len()]);
+            card_idx += 1;
+        } else {
+            person.act = None;
+        }
+    }
+    let actions: Vec<Action> = game
+        .assignment_candidates()
+        .into_iter()
+        .map(Action::AssignAdvice)
+        .collect();
+    assert_eq!(actions.len(), 120);
+    let allowed = allowed_advice_indices(&game, &actions);
+    assert!(allowed.len() < actions.len(), "应有被禁方案被过滤");
+    assert!(!allowed.is_empty());
+    for &index in &allowed {
+        let Action::AssignAdvice(assign) = &actions[index] else {
+            panic!("教诲候选应为分配方案");
+        };
+        assert!(
+            !game.advice_assignment_forbidden(assign),
+            "允许集不得含被禁方案 {assign}"
+        );
+    }
+    // 501→智方案软封顶仍在允许集（跨演目小正溢出，非真零）
+    let wit_501 = actions
+        .iter()
+        .position(|action| {
+            *action == Action::AssignAdvice(crate::game::advice::AdviceAssignment([1, 0, 2, 3, 4]))
+        })
+        .expect("候选应含 501→智方案");
+    assert!(allowed.contains(&wit_501), "501→智方案不应被硬约束剔除");
+    // game6356 真零错位方案（201→根，0 卡）的具体下标不得在允许集
+    let forbidden = crate::game::advice::AdviceAssignment([0, 2, 4, 1, 3]);
+    let index = actions
+        .iter()
+        .position(|action| *action == Action::AssignAdvice(forbidden))
+        .expect("候选应含该方案");
+    assert!(
+        !allowed.contains(&index),
+        "被禁方案 {forbidden} 不得进入搜索"
+    );
+    let forbidden_index = (0..actions.len())
+        .find(|index| !allowed.contains(index))
+        .expect("应有被禁下标");
+
+    let mut cfg = game.config.clone();
+    cfg.search.scheme = SearchSchemeKind::Race;
+    cfg.search.advice_full_race = true;
+    cfg.search.search_n = 17;
+    cfg.search.apex.enabled = false;
+    cfg.search.darc.enabled = false;
+    cfg.search.sau.enabled = false;
+    let trainer =
+        MatsuriSearchTrainer::new(cfg, SearchConfig::default().with_search_n(17)).expect("trainer");
+
+    // prune：子集与 hand 均合规
+    let (subset, map, hand) = trainer
+        .prune(&game, &actions, ADVICE_COARSE_TOPK)
+        .expect("prune");
+    assert_eq!(subset.len(), map.len());
+    assert!(map.iter().all(|index| allowed.contains(index)));
+    assert!(allowed.contains(&hand), "hand argmax 必须合规");
+
+    // 全 120 粗筛：即使传入被禁 hand_index 也不保送，晋级集全合规
+    let coarse = trainer
+        .advice_full_coarse
+        .as_ref()
+        .expect("coarse searcher");
+    let mut rng = StdRng::seed_from_u64(6356);
+    let (subset, map, _) = trainer
+        .coarse_filter_advice_full(coarse, &game, &actions, forbidden_index, &mut rng)
+        .expect("coarse filter");
+    assert_eq!(subset.len(), map.len());
+    assert!(
+        map.iter().all(|index| allowed.contains(index)),
+        "粗筛晋级集不得含被禁方案"
+    );
+    assert!(!map.contains(&forbidden_index), "被禁 hand 不得保送");
+
+    // 精搜端到端：中选与摘要候选全合规
+    let mut rng = StdRng::seed_from_u64(6357);
+    let chosen = trainer
+        .select_action(&game, &actions, &mut rng)
+        .expect("race advice");
+    assert!(allowed.contains(&chosen), "精搜中选必须合规");
+    let summary = trainer.last_search().expect("summary");
+    assert!(
+        summary
+            .candidates
+            .iter()
+            .all(|cand| allowed.contains(&cand.index)),
+        "摘要候选不得含被禁方案"
+    );
+    assert!(allowed.contains(&summary.hand_index));
+
+    // fail-open：候选全被禁时回落原候选集，prune 不死锁
+    let only_forbidden = vec![
+        actions[forbidden_index].clone(),
+        actions[forbidden_index].clone(),
+    ];
+    assert_eq!(
+        allowed_advice_indices(&game, &only_forbidden),
+        vec![0, 1],
+        "全被禁时应回落原候选集"
+    );
+    let (_, map, _) = trainer
+        .prune(&game, &only_forbidden, ADVICE_COARSE_TOPK)
+        .expect("fail-open prune");
+    assert_eq!(map.len(), 2);
+}
+
+/// 追加稽古支配剪枝阈值重估：满体时回体下档不进搜索（选项顺序颠倒
+/// 同样剪对）；近满（max-10，turn57 型）不再硬剪，下档进搜索
+/// （PR#24 修重复结算后选下档成立），以搜索摘要存在为证
+#[test]
+fn kensan_full_vital_prunes_but_near_full_searches() {
+    let upper = vec![EventChoice {
+        value: umaai_core::gamedata::ActionValue {
+            status_pt: [20, 0, 0, 0, 0, 20],
+            vital: -5,
+            ..umaai_core::gamedata::ActionValue::default()
+        },
+        ..EventChoice::default()
+    }];
+    let lower = vec![EventChoice {
+        value: umaai_core::gamedata::ActionValue {
+            status_pt: [5, 0, 0, 0, 0, 0],
+            vital: 5,
+            ..umaai_core::gamedata::ActionValue::default()
+        },
+        ..EventChoice::default()
+    }];
+    let mut cfg = MatsuriConfig::default();
+    cfg.search.scheme = SearchSchemeKind::Race;
+    cfg.search.search_n = 8;
+    cfg.search.apex.enabled = false;
+    cfg.search.darc.enabled = false;
+    cfg.search.sau.enabled = false;
+    cfg.search.event = true;
+    let trainer =
+        MatsuriSearchTrainer::new(cfg, SearchConfig::default().with_search_n(8)).expect("trainer");
+
+    for (choices, expected) in [
+        (vec![upper.clone(), lower.clone()], 0usize),
+        (vec![lower.clone(), upper.clone()], 1usize),
+    ] {
+        // 满体：硬剪下档，直接选上档且不产出搜索摘要
+        let mut game = crate::testing::sample_game();
+        game.stage = Stage::Begin;
+        game.plan = game.derive_plan();
+        game.uma_mut().vital = game.uma().max_vital;
+        let event = EventData {
+            id: KENSAN_EVENT_ID,
+            name: "追加の稽古".to_string(),
+            choices: choices.clone(),
+            ..EventData::default()
+        };
+        game.set_pending_events(vec![event.clone()]);
+        let mut rng = StdRng::seed_from_u64(57);
+        let chosen = trainer
+            .select_event_choice(&game, &event, &event.choices, &mut rng)
+            .expect("kensan event");
+        assert_eq!(chosen, expected, "满体力应选上档（下档被支配剪枝）");
+        assert!(trainer.last_search().is_none(), "硬剪不进搜索");
+
+        // 近满 max-10（turn57 型）：不硬剪，下档进搜索（结果由搜索定，
+        // 只断言走了搜索路径）
+        let mut game = crate::testing::sample_game();
+        game.stage = Stage::Begin;
+        game.plan = game.derive_plan();
+        game.uma_mut().vital = game.uma().max_vital - 10;
+        let event = EventData {
+            id: KENSAN_EVENT_ID,
+            name: "追加の稽古".to_string(),
+            choices,
+            ..EventData::default()
+        };
+        game.set_pending_events(vec![event.clone()]);
+        let mut rng = StdRng::seed_from_u64(57);
+        trainer
+            .select_event_choice(&game, &event, &event.choices, &mut rng)
+            .expect("kensan event");
+        assert!(
+            trainer.last_search().is_some(),
+            "近满 max-10 不应硬剪，应进搜索"
+        );
+    }
 }

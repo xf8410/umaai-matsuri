@@ -69,6 +69,38 @@ fn race_value_uses_free_race_urgency() {
     );
 }
 
+/// 适性价差：同为 G1，D 组合（泥英）的自选赛估值低于 A 组合（草中）
+#[test]
+fn race_value_discounts_low_aptitude_combination() {
+    let mut game = crate::testing::sample_game_with_uma(107101);
+    game.turn = 20;
+    game.plan = game.derive_plan();
+    let cfg = TrainerConfig {
+        self_race: true,
+        ..TrainerConfig::default()
+    };
+    let mut tables = std::collections::BTreeMap::new();
+    tables.insert("turf_mid".to_string(), vec![1; 72]);
+    tables.insert("dirt_mile".to_string(), vec![2; 72]);
+    game.apply_race_aptitudes(&tables, [7, 4], [3, 6, 7, 4], 4)
+        .expect("合并等级表");
+    let model = Model::new(&game, &cfg).expect("模型");
+    let a_value = model.action_value(&Action::Race);
+
+    // G1 改由泥英（泥 D）提供、草中降为 G2：合并等级仍是 G1，估值应打折
+    tables.insert("turf_mid".to_string(), vec![2; 72]);
+    tables.insert("dirt_mile".to_string(), vec![1; 72]);
+    game.apply_race_aptitudes(&tables, [7, 4], [3, 6, 7, 4], 4)
+        .expect("合并等级表");
+    assert_eq!(game.base.race_grades[20], 1, "合并等级仍为 G1");
+    let model = Model::new(&game, &cfg).expect("模型");
+    let d_value = model.action_value(&Action::Race);
+    assert!(
+        d_value < a_value,
+        "D 组合 G1 估值 {d_value} 应低于 A 组合 G1 {a_value}"
+    );
+}
+
 /// 大胃王：体力充足时避开变胖风险；体力见底时吃大份
 #[test]
 fn big_eater_choice_follows_vital() {
@@ -659,6 +691,7 @@ fn friend_out_unlock_has_no_choice1_unlock_bonus() {
 }
 
 /// 体力教诲物理因子：智力稽古回体，501 槽在智力位估值归零、方案分低于非智力位
+/// （game6356 turn24–35 的 501 放智力回归）
 #[test]
 fn vital_advice_zero_on_wit_act() {
     let mut game = sample_game();
@@ -688,24 +721,185 @@ fn vital_advice_zero_on_wit_act() {
     );
 }
 
-/// 槽位物理因子：keiko 体力打折在智力位归零，其余演目保持正价值
+/// 得意率 / 灵感率本职加权：根性演目担当全是速卡时，201 放速 > 放根
+/// （game6356 turn12–23 的 201 放根性回归；此处根性有卡担当，隔离硬约束只验估值）
 #[test]
-fn slot_value_keiko_vital_cost_factor() {
+fn deyilv_prefers_native_act_over_guts_with_speed_cards() {
     let mut game = sample_game();
     game.acquire_advice();
-    let model = Model::new(&game, &game.config.deck.trainer).expect("模型");
+    // 编组卡先全回本职演目，再把一张速卡派到根性演目：根性担当全为速卡、本职卡 0
+    let deck_len = game.base.deck.len();
+    let mut speed_persons = Vec::new();
+    for index in 0..deck_len {
+        let card_type = game.base.deck[index].card_type;
+        if (0..5).contains(&card_type) {
+            game.persons[index].act = Some(card_type as usize);
+            if card_type == 0 {
+                speed_persons.push(index);
+            }
+        }
+    }
+    assert!(speed_persons.len() >= 2, "默认卡组应有 2 张速卡");
+    game.persons[speed_persons[1]].act = Some(3);
+
+    let mut cfg = game.config.deck.trainer.clone();
+    cfg.status_weights = [1.0, 0.5, 0.4, 0.15, 0.85];
+    cfg.advice.milestone = 0.0;
+    let model = Model::new(&game, &cfg).expect("模型");
+    let mut actx = model.build_advice_ctx();
+    assert_eq!(actx.native_cards[3], 0.0, "根性演目本职卡应为 0");
+    assert!(actx.cards[3] > 0.0, "根性演目担当应有速卡");
+    // 隔离担当份额 / 余量差异，只比本职加权本身
+    actx.share = [0.2; 5];
+    actx.headroom = [1.0; 5];
+
+    let deyilv = AdviceSlotEffect {
+        deyilv: 50,
+        ..AdviceSlotEffect::default()
+    };
+    let speed = model.slot_value(&deyilv, 0, &actx);
+    let guts = model.slot_value(&deyilv, 3, &actx);
+    assert!(
+        speed > guts,
+        "201 放速应高于放根（根担当全速卡）: speed={speed}, guts={guts}"
+    );
+    let hint = AdviceSlotEffect {
+        hint_rate: 80,
+        ..AdviceSlotEffect::default()
+    };
+    assert!(
+        model.slot_value(&hint, 0, &actx) > model.slot_value(&hint, 3, &actx),
+        "hint_rate 同口径本职加权"
+    );
+}
+
+/// 构造根性演目（act3）0 编组卡担当、其余演目均有卡担当的局面（game6356 担当构成型）
+fn game_with_zero_card_root() -> MatsuriGame {
+    let mut game = sample_game();
+    game.set_advice(true, [101, 201, 301, 401, 501], [0; 5]);
+    let pattern = [0usize, 0, 1, 2, 4];
+    let mut card_idx = 0usize;
+    for person in &mut game.persons {
+        if person.origin == PersonOrigin::Card {
+            person.act = Some(pattern[card_idx % pattern.len()]);
+            card_idx += 1;
+        } else {
+            person.act = None;
+        }
+    }
+    game
+}
+
+/// 硬约束只禁真零：201→0 编组卡担当演目（act3）被禁且估值垫底；
+/// 501→智力演目（act4）不硬禁（跨演目小正溢出），估值物理封顶软罚；
+/// 転成槽（基础 id 仍在 slots）同口径，801 交换后按有效落位判定
+#[test]
+fn hard_constraints_forbid_201_zero_card_501_wit_soft_capped() {
+    let game = game_with_zero_card_root();
+    // assign[act] = 源槽下标；源槽 0..4 = 101/201/301/401/501
+    let allowed = AdviceAssignment([1, 0, 2, 4, 3]); // 201→速，501→根
+    let wit_501 = AdviceAssignment([1, 0, 2, 3, 4]); // 501→智
+    let root_201 = AdviceAssignment([0, 2, 4, 1, 3]); // 201→根（0 卡），501→力
+    assert!(!game.advice_assignment_forbidden(&allowed));
+    assert!(
+        !game.advice_assignment_forbidden(&wit_501),
+        "501 智力位非真零，不应硬禁"
+    );
+    assert!(
+        game.advice_assignment_forbidden(&root_201),
+        "201 落 0 编组卡担当演目应被禁"
+    );
+
+    let cfg = TrainerConfig::default();
+    let model = Model::new(&game, &cfg).expect("模型");
+    let allowed_value = model.assignment_value(&allowed);
+    assert!(
+        model.assignment_value(&wit_501) > allowed_value - 900_000.0,
+        "501 智力位方案不应吃硬罚分（物理封顶软罚）"
+    );
+    let (wit_act, source_501, cap) = model
+        .advice_501_wit_cap(&model.build_advice_ctx())
+        .expect("501 槽应有物理封顶");
+    assert_eq!((wit_act, source_501), (4, 4));
+    assert!(cap.is_finite(), "封顶值应有限: {cap}");
+    assert!(
+        model.assignment_value(&root_201) < allowed_value - 900_000.0,
+        "201 零卡位方案估值应垫底"
+    );
+
+    // 転成槽：201→701、501→601 后基础 id 仍在 slots，同样受约束
+    let mut fused = game_with_zero_card_root();
+    fused.set_advice_fused([0, 701, 0, 0, 601]);
+    assert!(
+        !fused.advice_assignment_forbidden(&wit_501),
+        "601(fusion501) 智力位同样不硬禁"
+    );
+    assert!(
+        fused.advice_assignment_forbidden(&root_201),
+        "701(fusion201) 零卡位应被禁"
+    );
+    assert!(!fused.advice_assignment_forbidden(&allowed));
+
+    // 801 有效落位：801 在 501 槽、目标演目为速（担当最多）。
+    // 原始排列 201 在根的邻位，交换把 201 推进根（0 卡）→ 禁。
+    let mut coop = game_with_zero_card_root();
+    coop.set_advice_fused([0, 0, 0, 0, 801]);
+    let swapped_out = AdviceAssignment([0, 1, 2, 3, 4]);
+    assert!(
+        !coop.advice_assignment_forbidden(&swapped_out),
+        "801 交换后 201 未落 0 卡位，不应被禁"
+    );
+    let swapped_in = AdviceAssignment([1, 2, 3, 4, 0]);
+    assert!(
+        coop.advice_assignment_forbidden(&swapped_in),
+        "801 交换把 201 推进 0 卡演目，应被禁"
+    );
+}
+
+/// slot_value 物理因子：keiko 体力打折在智力位归零；得意率按本职加权，
+/// 非本职卡折算、0 本职低轴演目封顶
+#[test]
+fn slot_value_physical_factors() {
+    let game = game_with_zero_card_root();
+    let cfg = TrainerConfig::default();
+    let model = Model::new(&game, &cfg).expect("模型");
     let actx = model.build_advice_ctx();
-    let effect = AdviceSlotEffect {
+
+    let vital_effect = AdviceSlotEffect {
         keiko_vital_cost_drop: 10,
         ..AdviceSlotEffect::default()
     };
     assert_eq!(
-        model.slot_value(&effect, 4, &actx),
+        model.slot_value(&vital_effect, 4, &actx),
         0.0,
         "智力稽古回体 +5，体力打折项应归零"
     );
     assert!(
-        model.slot_value(&effect, 0, &actx) > 0.0,
+        model.slot_value(&vital_effect, 0, &actx) > 0.0,
         "速力稽古体力 -25，体力打折项应为正"
     );
+
+    // 得意率本职加权：把全部编组卡移出担当，只留一张速卡在根性演目（非本职），
+    // 与同一张速卡在速演目（本职）对比 weighted 口径（经 slot_value 间接断言量级）
+    let mut native_game = sample_game();
+    native_game.set_advice(true, [101, 201, 301, 401, 501], [0; 5]);
+    let speed_card = (0..native_game.base.deck.len())
+        .find(|&index| native_game.base.deck[index].card_type == 0)
+        .expect("默认卡组应有速卡");
+    for (index, person) in native_game.persons.iter_mut().enumerate() {
+        person.act = if index == speed_card { Some(0) } else { None };
+    }
+    let native_model = Model::new(&native_game, &cfg).expect("模型");
+    let native_ctx = native_model.build_advice_ctx();
+    assert_eq!(native_ctx.native_cards[0], 1.0);
+    assert_eq!(native_ctx.native_cards[3], 0.0);
+
+    let deyilv_effect = AdviceSlotEffect {
+        deyilv: 50,
+        hint_rate: 80,
+        ..AdviceSlotEffect::default()
+    };
+    // 同一局面内根性位无卡：得意率 / 灵感率项为 0
+    assert_eq!(native_model.slot_value(&deyilv_effect, 3, &native_ctx), 0.0);
+    assert!(native_model.slot_value(&deyilv_effect, 0, &native_ctx) > 0.0);
 }
